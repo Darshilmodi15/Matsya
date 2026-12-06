@@ -244,10 +244,12 @@ def create_token(
     signature = _b64url(hmac.new(JWT_SECRET.encode(), signing_input, hashlib.sha256).digest())
     from app.db.models import DeviceSession
     from app.db.session import get_db_context
+    from app.services.auth.ip_retention import truncate_ip_address
     from app.services.notifications.user_emails import parse_user_agent
 
     browser_name, os_name, device_name = parse_user_agent(user_agent)
     now_utc = datetime.fromtimestamp(payload["iat"], timezone.utc)
+    truncated_ip = truncate_ip_address(ip_address)
     session_row = DeviceSession(
         id=payload["jti"],
         user_id=user_id,
@@ -256,7 +258,7 @@ def create_token(
         browser_name=browser_name[:64] if browser_name else None,
         os_name=os_name[:64] if os_name else None,
         approx_location=(approx_location or "Unknown city")[:160],
-        ip_address=ip_address[:45] if ip_address else None,
+        ip_address=truncated_ip[:45] if truncated_ip else None,
         created_at=now_utc,
         last_seen_at=now_utc,
         expires_at=datetime.fromtimestamp(payload["exp"], timezone.utc),

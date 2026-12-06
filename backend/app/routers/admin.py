@@ -39,7 +39,9 @@ def _record_admin_audit(
 ) -> None:
     """Persist an immutable admin governance audit entry (K7)."""
     from app.db.models import AuditLog
+    from app.services.auth.ip_retention import truncate_ip_address
 
+    truncated_ip = truncate_ip_address(ip_address)
     db.add(
         AuditLog(
             user_id=actor_user_id,
@@ -47,7 +49,7 @@ def _record_admin_audit(
             resource_type=resource_type[:100],
             resource_id=resource_id[:100] if resource_id else None,
             details_json=json.dumps(details or {}, default=str),
-            ip_address=(ip_address or "")[:50] or None,
+            ip_address=truncated_ip[:50] if truncated_ip else None,
             created_at=datetime.now(timezone.utc),
         )
     )

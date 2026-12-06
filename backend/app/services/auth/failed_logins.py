@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.brand import APP_NAME
 from app.db.models import FailedLoginEvent
 from app.db.session import get_db_context
+from app.services.auth.ip_retention import truncate_ip_address
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def record_failed_login(
     clean_endpoint = (endpoint or "login").strip()[:32]
     clean_reason = (reason_code or "LOGIN_FAILED").strip().upper()[:64]
     masked = mask_identifier(identifier)
-    clean_ip = (ip_address or "").strip()[:64] or None
+    clean_ip = truncate_ip_address(ip_address)
     clean_ua = (user_agent or "").strip()[:255] or None
 
     logger.warning(

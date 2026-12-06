@@ -146,14 +146,14 @@ def test_k3_rate_limited_logs_aggregate_into_single_row_per_ip_per_minute():
         )
         assert len(rows) == 2
         by_ip = {r.ip_address: r.attempt_count for r in rows}
-        assert by_ip["103.31.107.63"] == 15
-        assert by_ip["198.51.100.44"] == 3
+        assert by_ip["103.31.107.0/24"] == 15
+        assert by_ip["198.51.100.0/24"] == 3
 
         summary = get_failed_login_summary(db, window_hours=24, recent_limit=10)
         assert summary["failed_logins_24h"] == 18
         assert summary["reason_counts_24h"]["RATE_LIMITED"] == 18
         counts = {item["ip_address"]: item["attempt_count"] for item in summary["recent_failures"]}
-        assert counts["103.31.107.63"] == 15
+        assert counts["103.31.107.0/24"] == 15
 
 
 def test_k3_turnstile_verification_and_auth_enforcement(monkeypatch, caplog):
