@@ -1,9 +1,9 @@
 """
 Super Admin Diagnostics, User Fleet Management, and Historical Marine REST Router for Matsya (powered by ORCA).
 """
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.admin_models import HistoricalMarineComparison, SystemHealthStatus
 from app.models.user_models import UserProfile, UserRole
@@ -18,6 +18,21 @@ router = APIRouter(tags=["Super Admin & Historical Comparisons"])
 class UpdateRoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: UserRole
+
+
+class SuspicionFlagItem(BaseModel):
+    code: str
+    label: str
+    detail: str = ""
+
+
+class AdminUserProfile(UserProfile):
+    """Extended user record returned strictly to SUPER_ADMIN in /api/admin/users."""
+    is_active: bool = True
+    suspended_at: Optional[str] = None
+    suspended_reason: Optional[str] = None
+    signup_country: Optional[str] = None
+    suspicion_flags: List[SuspicionFlagItem] = Field(default_factory=list)
 
 
 @router.get("/api/admin/overview")
@@ -36,13 +51,50 @@ def get_system_health(_user: UserProfile = Depends(require_roles(UserRole.SUPER_
     return admin_service.get_system_health()
 
 
-@router.get("/api/admin/users", response_model=List[UserProfile])
+@router.get("/api/admin/users", response_model=List[AdminUserProfile])
 def get_all_registered_users(_user: UserProfile = Depends(require_roles(UserRole.SUPER_ADMIN))):
     """
-    Returns list of all registered vessel owners, fishermen, and officers.
+    Returns list of all registered vessel owners, fishermen, and officers
+    including non-blocking signup suspicion badges and suspension state.
     """
+    from datetime import datetime, timezone
+    from sqlalchemy.orm import joinedload
+    from app.db.models import User
+    from app.db.session import get_db_context
+    from app.services.auth.suspicion import get_user_suspicion_flags
+
     rate_limiter.check("admin-users", _user.id, limit=60)
-    return auth_service.list_all_users()
+    with get_db_context() as db:
+        rows = (
+            db.query(User)
+            .options(joinedload(User.government_profile), joinedload(User.preferences))
+            .order_by(User.created_at.desc())
+            .all()
+        )
+        return [
+            AdminUserProfile(
+                id=u.id,
+                name=u.name,
+                email=u.email,
+                mobile_number=u.mobile_number,
+                email_verified=bool(u.email_verified),
+                phone_verified=bool(u.phone_verified),
+                preferred_language=u.preferred_language,
+                role=UserRole(u.role),
+                operational_region=u.government_profile.jurisdiction_region if u.government_profile else None,
+                location_permission_status=u.location_permission_status,
+                location_sharing_enabled=u.location_sharing_enabled,
+                vessel_class=u.preferences.vessel_class if u.preferences else None,
+                created_at=u.created_at.isoformat() if u.created_at else datetime.now(timezone.utc).isoformat(),
+                last_login=u.last_login.isoformat() if u.last_login else None,
+                is_active=bool(u.is_active),
+                suspended_at=u.suspended_at.isoformat() if u.suspended_at else None,
+                suspended_reason=u.suspended_reason,
+                signup_country=u.signup_country,
+                suspicion_flags=[SuspicionFlagItem(**f) for f in get_user_suspicion_flags(u)],
+            )
+            for u in rows
+        ]
 
 
 @router.patch("/api/admin/users/{user_id}/role", response_model=UserProfile)

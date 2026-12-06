@@ -485,7 +485,31 @@ export default function OperationsPage() {
                   {users.map((u) => (
                     <tr className="border-t border-border" key={u.id}>
                       <td className="p-4">
-                        <div className="font-medium text-foreground">{u.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-foreground">{u.name}</span>
+                          {Array.isArray(u.suspicion_flags) && u.suspicion_flags.length > 0 && (
+                            <span
+                              data-testid={`suspicion-badge-${u.id}`}
+                              title={u.suspicion_flags.map((f: any) => `${f.label}: ${f.detail}`).join(" | ")}
+                              className="inline-flex items-center rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                            >
+                              Suspicious ({u.suspicion_flags.length})
+                            </span>
+                          )}
+                        </div>
+                        {Array.isArray(u.suspicion_flags) && u.suspicion_flags.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {u.suspicion_flags.map((flag: { code: string; label: string; detail?: string }) => (
+                              <span
+                                key={flag.code}
+                                title={flag.detail || flag.label}
+                                className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-200"
+                              >
+                                {flag.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {u.vessel_class && (
                           <div className="text-[11px] text-muted-foreground">
                             Vessel: {u.vessel_class.replaceAll("_", " ")}

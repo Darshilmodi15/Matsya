@@ -136,9 +136,22 @@ def register_user(request: RegisterRequest, req: Request, background_tasks: Back
             background_tasks=background_tasks,
         )
         from app.db.session import get_db_context
+        from app.services.auth.suspicion import (
+            evaluate_and_record_signup_suspicion,
+            extract_ip_country,
+        )
         from app.services.notifications.admin_alerts import enqueue_admin_new_signup
 
         with get_db_context() as db:
+            evaluate_and_record_signup_suspicion(
+                db,
+                user_id=profile.id,
+                name=profile.name,
+                email=profile.email,
+                mobile_number=profile.mobile_number,
+                ip_address=client_ip,
+                ip_country=extract_ip_country(req.headers),
+            )
             enqueue_admin_new_signup(
                 db,
                 user_id=profile.id,
@@ -604,6 +617,20 @@ def login_with_google(request: GoogleLoginRequest, req: Request, background_task
     with get_db_context() as db:
         sess_count = db.query(DeviceSession).filter(DeviceSession.user_id == profile.id).count()
         if sess_count <= 1:
+            from app.services.auth.suspicion import (
+                evaluate_and_record_signup_suspicion,
+                extract_ip_country,
+            )
+
+            evaluate_and_record_signup_suspicion(
+                db,
+                user_id=profile.id,
+                name=profile.name,
+                email=profile.email,
+                mobile_number=profile.mobile_number,
+                ip_address=client_ip,
+                ip_country=extract_ip_country(req.headers),
+            )
             enqueue_admin_new_signup(
                 db,
                 user_id=profile.id,
