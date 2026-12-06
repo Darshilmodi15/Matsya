@@ -1,0 +1,7 @@
+# Matsya (powered by ORCA) — Responsible Security Disclosure
+# Please report vulnerabilities privately. Matsya does not offer a monetary bug bounty.
+Contact: mailto:security@matsya.app
+Expires: 2027-12-07T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://matsya.app/.well-known/security.txt
+Policy: https://github.com/Darshilmodi15/Matsya/blob/main/SECURITY.md

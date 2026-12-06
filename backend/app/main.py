@@ -602,6 +602,25 @@ class DetectLanguageRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=8000, description="Text to identify language for")
 
 
+_SECURITY_TXT_BODY = (
+    "# Matsya (powered by ORCA) — Responsible Security Disclosure\n"
+    "# Please report vulnerabilities privately. Matsya does not offer a monetary bug bounty.\n"
+    "Contact: mailto:security@matsya.app\n"
+    "Expires: 2027-12-07T00:00:00.000Z\n"
+    "Preferred-Languages: en\n"
+    "Canonical: https://matsya.app/.well-known/security.txt\n"
+    "Policy: https://github.com/Darshilmodi15/Matsya/blob/main/SECURITY.md\n"
+)
+
+
+@app.get("/.well-known/security.txt")
+def well_known_security_txt():
+    """RFC 9116 security.txt disclosure endpoint on the API origin (K8)."""
+    from fastapi.responses import PlainTextResponse
+
+    return PlainTextResponse(content=_SECURITY_TXT_BODY, media_type="text/plain; charset=utf-8")
+
+
 @app.api_route("/", methods=["GET", "HEAD"])
 def root_status():
     return {
