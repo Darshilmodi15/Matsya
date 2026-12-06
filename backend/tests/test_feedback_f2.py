@@ -118,7 +118,8 @@ def test_submit_anonymous_feedback_stores_in_db_and_emails_support(monkeypatch):
     assert sent["reply_to"] == "fisher.ramesh@example.com"
     assert "5/5" in sent["subject"]
     assert "Veraval wave forecast" in sent["body"]
-    assert sent["html"] and "Veraval wave forecast" in sent["html"]
+    assert sent["html"] is None  # K2: support/admin emails are strictly plain text only
+    assert "(user-supplied)" in sent["body"]
     user_receipts = [c for c in transport.calls if c["to"] == "fisher.ramesh@example.com"]
     assert len(user_receipts) == 1
 
@@ -157,7 +158,8 @@ def test_submit_authenticated_feedback_links_user_and_handles_missing_contact(mo
     support_calls = [c for c in transport.calls if c["to"] == get_support_email()]
     assert len(support_calls) == 1
     assert support_calls[0]["reply_to"] == user["email"]
-    assert user["email"] in support_calls[0]["body"]
+    assert support_calls[0]["html"] is None
+    assert user["email"].replace(".", "[.]") in support_calls[0]["body"]
     user_receipts = [c for c in transport.calls if c["to"] == user["email"] and "feedback" in c["subject"].lower()]
     assert len(user_receipts) == 1
 

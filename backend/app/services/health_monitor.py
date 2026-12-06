@@ -332,6 +332,7 @@ def _send_monitor_alert_email(subject: str, body: str) -> str:
                 from_address=from_addr,
                 subject=subject,
                 text_body=body,
+                html_body=None,  # K2: Strictly plain text only for operational alert emails
                 priority=1,
                 bypass_rate_limit=True,
                 commit=True,

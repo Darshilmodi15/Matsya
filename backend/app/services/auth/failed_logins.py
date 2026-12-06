@@ -156,10 +156,17 @@ def _enqueue_failed_login_spike_alert(
     )
     reason_counts = Counter(r.reason_code for r in rows)
     endpoint_counts = Counter(r.endpoint for r in rows)
-    reason_lines = "\n".join(f"  - {code}: {cnt}" for code, cnt in reason_counts.most_common(6))
-    endpoint_lines = "\n".join(f"  - {ep}: {cnt}" for ep, cnt in endpoint_counts.most_common(4))
-
+    from app.core.email_safety import defang_user_text
     from app.services.notifications.outbox import EmailCategory, enqueue_email
+
+    reason_lines = "\n".join(
+        f"  - {defang_user_text(code, single_line=True)}: {cnt}"
+        for code, cnt in reason_counts.most_common(6)
+    )
+    endpoint_lines = "\n".join(
+        f"  - {defang_user_text(ep, single_line=True)}: {cnt}"
+        for ep, cnt in endpoint_counts.most_common(4)
+    )
 
     bucket = triggered_at.strftime("%Y%m%d%H%M")
     enqueue_email(
@@ -176,6 +183,7 @@ def _enqueue_failed_login_spike_alert(
             f"By endpoint:\n{endpoint_lines}\n\n"
             f"Review recent failures in the Admin Portal (/admin). No passwords are ever recorded."
         ),
+        html_body=None,  # K2: Strictly plain text only for alert emails
         idempotency_key=f"admin:failed_login_spike:{bucket}",
         priority=5,
         bypass_rate_limit=True,

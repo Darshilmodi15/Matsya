@@ -12,7 +12,7 @@ from app.core.input_validation import (
     validate_feedback_contact,
 )
 from app.main import app
-from app.services.email import render_feedback_email
+from app.services.email import render_feedback_email, render_password_reset_email
 from app.services.notifications.user_emails import render_matsya_branded_email
 from tests.auth_helpers import next_test_phone, register_and_verify
 
@@ -190,15 +190,19 @@ def test_k1_feedback_endpoint_rejects_malicious_contact(bad_contact: str):
 
 def test_k1_email_html_templates_escape_xss_payloads():
     xss = "<script>alert(1)</script>"
-    _subj, _text, fb_html = render_feedback_email(
+    _subj, fb_text, fb_html = render_feedback_email(
         feedback_id="fb-test-1234",
         rating=4,
         message=f"Hello {xss}",
         contact="fisher@example.com",
         user_name=xss,
     )
-    assert "<script>" not in fb_html
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in fb_html
+    assert fb_html is None
+    assert "(user-supplied)" in fb_text
+
+    _r_subj, _r_text, reset_html = render_password_reset_email(xss)
+    assert "<script>" not in reset_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in reset_html
 
     _u_text, u_html = render_matsya_branded_email(
         lang="en",
