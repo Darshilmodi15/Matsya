@@ -7,6 +7,7 @@ import {
   formatPreciseCoords,
   LOW_ACCURACY_THRESHOLD_M,
 } from "@/lib/orca/location-share";
+import { sanitizeTelHref } from "@/lib/orca/input-validation";
 
 type Incident = {
   sos_id: string;
@@ -162,12 +163,16 @@ export function IncidentCard({ incident: s, onStatusChange, updating = false }: 
           <span className="text-muted-foreground">{t("ops.contact")}: </span>
           {data?.contact_phone ? (
             <>
-              <a
-                href={`tel:${data.contact_phone}`}
-                className="font-mono font-semibold underline hover:text-teal-500"
-              >
-                {data.contact_phone}
-              </a>
+              {sanitizeTelHref(data.contact_phone) ? (
+                <a
+                  href={sanitizeTelHref(data.contact_phone)!}
+                  className="font-mono font-semibold underline hover:text-teal-500"
+                >
+                  {data.contact_phone}
+                </a>
+              ) : (
+                <span className="font-mono font-semibold">{data.contact_phone}</span>
+              )}
               {data.contact_phone_verified !== true && (
                 <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                   Not verified

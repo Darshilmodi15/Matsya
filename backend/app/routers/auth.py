@@ -510,7 +510,10 @@ def login_with_google(request: GoogleLoginRequest, req: Request, background_task
     # Only Gmail and verified Workspace claims establish current ownership of
     # an email for linking. Other existing accounts require password sign-in.
     authoritative_email = email.lower().endswith("@gmail.com") or bool(id_info.get("hd"))
-    name = str(id_info.get("name") or id_info.get("given_name") or email.split("@")[0])[:255]
+    from app.core.input_validation import sanitize_oauth_display_name
+
+    raw_oauth_name = id_info.get("name") or id_info.get("given_name") or email.split("@")[0]
+    name = sanitize_oauth_display_name(str(raw_oauth_name) if raw_oauth_name else None)
     approx_loc = extract_approx_location(req.headers)
     profile, token = auth_service.login_or_register_google(
         subject=subject, email=email, name=name,

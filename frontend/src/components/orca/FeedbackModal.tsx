@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, Loader2, MessageSquarePlus, Star, X } from "lucide-react";
 import { feedbackCopy, OPEN_FEEDBACK_EVENT } from "@/lib/orca/feedback-copy";
+import {
+  FEEDBACK_CONTACT_MAX_LENGTH,
+  validateFeedbackContact,
+} from "@/lib/orca/input-validation";
 import { useI18n } from "@/lib/orca/i18n";
 import { useSession } from "@/lib/orca/session";
 import { submitFeedback } from "@/services/api";
@@ -60,6 +64,11 @@ export function FeedbackModal({ defaultOpen = false }: FeedbackModalProps) {
     const trimmed = message.trim();
     if (rating < 1 || rating > 5 || trimmed.length < 3) {
       setError(copy.validationError);
+      return;
+    }
+    const contactErr = validateFeedbackContact(contact);
+    if (contactErr) {
+      setError(contactErr);
       return;
     }
 
@@ -218,9 +227,12 @@ export function FeedbackModal({ defaultOpen = false }: FeedbackModalProps) {
               <input
                 id="matsya-feedback-contact"
                 type="text"
-                maxLength={255}
+                maxLength={FEEDBACK_CONTACT_MAX_LENGTH}
                 value={contact}
-                onChange={(event) => setContact(event.target.value)}
+                onChange={(event) => {
+                  setContact(event.target.value);
+                  setError(null);
+                }}
                 placeholder={copy.contactPlaceholder}
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-teal-500 focus:outline-none"
               />

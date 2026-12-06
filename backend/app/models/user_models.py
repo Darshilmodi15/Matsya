@@ -34,11 +34,12 @@ class UserProfile(BaseModel):
     last_login: Optional[str] = Field(default=None, description="Last login timestamp")
 
 
+from app.core.input_validation import NAME_MAX_LENGTH, NAME_MIN_LENGTH, validate_display_name
 from app.core.phone import normalize_phone_number
 
 
 class RegisterRequest(BaseModel):
-    name: str = Field(..., min_length=2, max_length=255, description="Full user name")
+    name: str = Field(..., min_length=NAME_MIN_LENGTH, max_length=NAME_MAX_LENGTH, description="Full user name")
     email: str = Field(..., min_length=5, max_length=255, description="Email address (verified via 6-digit OTP)")
     mobile_number: str = Field(
         ...,
@@ -51,8 +52,8 @@ class RegisterRequest(BaseModel):
 
     @field_validator("name", mode="before")
     @classmethod
-    def _strip_name(cls, v: Any) -> Any:
-        return v.strip() if isinstance(v, str) else v
+    def _validate_name(cls, v: Any) -> str:
+        return validate_display_name(v)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -137,7 +138,7 @@ class AuthResponse(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    name: Optional[str] = Field(default=None, min_length=NAME_MIN_LENGTH, max_length=NAME_MAX_LENGTH)
     preferred_language: Optional[str] = Field(default=None, min_length=2, max_length=10)
     location_permission_status: Optional[str] = Field(default=None, max_length=30)
     location_sharing_enabled: Optional[bool] = None
@@ -145,8 +146,10 @@ class UpdateProfileRequest(BaseModel):
 
     @field_validator("name", mode="before")
     @classmethod
-    def _strip_profile_name(cls, v: Any) -> Any:
-        return v.strip() if isinstance(v, str) else v
+    def _validate_profile_name(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        return validate_display_name(v)
 
     @field_validator("vessel_class", mode="before")
     @classmethod

@@ -39,13 +39,13 @@ def test_failed_logins_are_logged_without_passwords_and_shown_in_admin_portal(mo
         client,
         email="fisher-i3@example.com",
         password="ValidPassword-123!",
-        name="Fisher I3",
+        name="Fisher Three",
     )
     _admin, admin_token = register_and_verify(
         client,
         email="admin-i3@example.com",
         password="AdminPassword-123!",
-        name="Admin I3",
+        name="Admin Three",
         role=UserRole.SUPER_ADMIN,
     )
 

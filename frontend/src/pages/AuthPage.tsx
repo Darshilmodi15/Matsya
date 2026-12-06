@@ -39,6 +39,7 @@ import {
   PHONE_CONSENT_TEXT,
   PHONE_VALIDATION_MESSAGE,
 } from "@/lib/orca/phone";
+import { NAME_MAX_LENGTH, validateDisplayName } from "@/lib/orca/input-validation";
 
 interface FieldErrors {
   name?: string;
@@ -156,6 +157,9 @@ export default function AuthPage() {
     if (mode === "register") {
       if (!form.name.trim()) {
         errors.name = "Please enter your full name or vessel master name.";
+      } else {
+        const nameErr = validateDisplayName(form.name);
+        if (nameErr) errors.name = nameErr;
       }
       if (!email) {
         errors.email = "Email address is required.";
@@ -746,6 +750,7 @@ export default function AuthPage() {
                     value={form.name}
                     onChange={set("name")}
                     autoComplete="name"
+                    maxLength={NAME_MAX_LENGTH}
                     placeholder="e.g. Master Captain Ramesh Kumar"
                     aria-invalid={!!fieldErrors.name}
                     className={`flex h-11 w-full rounded-lg border bg-background px-3.5 pl-10 text-sm outline-none transition-colors ${
