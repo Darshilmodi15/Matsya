@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import {
   fetchActiveSessions,
   fetchPushConfig,
+  revokeAllSessions,
   revokeSessionById,
   subscribeWebPush,
   unsubscribeWebPush,
@@ -77,6 +78,7 @@ export default function SettingsPage() {
   const [sessionsError, setSessionsError] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [revision, setRevision] = useState(0);
   const [vesselSaving, setVesselSaving] = useState(false);
@@ -212,6 +214,20 @@ export default function SettingsPage() {
       setRevokeError(t("state.error"));
     } finally {
       setRevokingId(null);
+    }
+  }
+
+  async function handleLogoutEverywhere() {
+    setRevokingAll(true);
+    setRevokeError(null);
+    try {
+      await revokeAllSessions();
+      setSessions([]);
+      await signOut("/login");
+    } catch {
+      setRevokeError(t("state.error"));
+    } finally {
+      setRevokingAll(false);
     }
   }
 
@@ -369,10 +385,28 @@ export default function SettingsPage() {
 
       {/* Active Sessions Section */}
       <section className="mt-4 max-w-2xl rounded-xl border border-border bg-card p-4 shadow-xs">
-        <h2 className="text-sm font-semibold text-foreground">Active Sessions</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Devices currently signed into your account. You can revoke access to any session.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">
+              Active Sessions {sessions.length > 0 ? `(${sessions.length}/5 max)` : ""}
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Up to 5 active devices can stay signed in at once. Idle sessions expire automatically, and you can revoke any device or log out everywhere.
+            </p>
+          </div>
+          {sessions.length > 0 && (
+            <button
+              type="button"
+              data-testid="logout-everywhere-btn"
+              disabled={revokingAll}
+              onClick={() => void handleLogoutEverywhere()}
+              className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
+            >
+              {revokingAll && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+              <span>Log out everywhere</span>
+            </button>
+          )}
+        </div>
 
         {revokeError && <p role="alert" className="mt-3 text-xs text-rose-400">{revokeError}</p>}
         {sessionsLoading ? (
