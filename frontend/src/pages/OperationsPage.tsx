@@ -578,6 +578,7 @@ export default function OperationsPage() {
                         endpoint: string;
                         identifier_masked?: string | null;
                         ip_address?: string | null;
+                        attempt_count?: number;
                       }) => (
                         <tr key={item.id}>
                           <td className="whitespace-nowrap p-3 text-muted-foreground">
@@ -586,6 +587,9 @@ export default function OperationsPage() {
                           <td className="p-3">
                             <span className="inline-block rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                               {item.reason_code}
+                              {item.attempt_count && item.attempt_count > 1
+                                ? ` ×${item.attempt_count}`
+                                : ""}
                             </span>
                           </td>
                           <td className="p-3 font-mono text-xs">{item.endpoint}</td>

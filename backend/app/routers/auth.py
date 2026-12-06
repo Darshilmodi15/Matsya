@@ -34,6 +34,7 @@ from app.services.auth.auth_service import (
     session_is_active,
 )
 from app.services.rate_limit import get_client_ip, rate_limiter
+from app.services.turnstile import verify_turnstile_token
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & User Management"])
 
@@ -113,8 +114,20 @@ def register_user(request: RegisterRequest, req: Request, background_tasks: Back
     The account becomes active and receives a session token only after OTP verification.
     """
     client_ip = get_client_ip(req)
+    rate_limiter.check_backoff("auth_register_ip_backoff", client_ip)
     rate_limiter.check("auth_register", client_ip, limit=20, window_seconds=300)
     rate_limiter.check("auth_register_email", _email_rate_key(request.email), limit=5, window_seconds=900)
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="signup",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_register_ip_backoff", client_ip, free_attempts=3)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile = auth_service.register(
             request,
@@ -220,9 +233,14 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
     client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "")[:512]
     ident_key = _email_rate_key(request.email_or_phone)
+    ip_acct_key = f"{client_ip}:{ident_key}"
     try:
+        # K3: Per-IP + per-(IP, account) progressive back-off.
+        # Intentionally NEVER hard-locks an account globally across IPs so an attacker
+        # hammering someone's email cannot lock the real user out from their own IP.
+        rate_limiter.check_backoff("auth_login_ip_backoff", client_ip)
+        rate_limiter.check_backoff("auth_login_ip_acct_backoff", ip_acct_key)
         rate_limiter.check("auth_login", client_ip, limit=20, window_seconds=300)
-        rate_limiter.check("auth_login_account", ident_key, limit=10, window_seconds=300)
     except HTTPException:
         record_failed_login(
             endpoint="login",
@@ -233,6 +251,26 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             background_tasks=background_tasks,
         )
         raise
+
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="login",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_login_ip_backoff", client_ip, free_attempts=5)
+        record_failed_login(
+            endpoint="login",
+            reason_code="TURNSTILE_FAILED",
+            identifier=request.email_or_phone,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            background_tasks=background_tasks,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile, token = auth_service.login(
             request.email_or_phone,
@@ -242,6 +280,7 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             background_tasks=background_tasks,
             approx_location=extract_approx_location(req.headers),
         )
+        rate_limiter.reset_backoff("auth_login_ip_acct_backoff", ip_acct_key)
         from app.db.models import DeviceSession
         from app.db.session import get_db_context
         from app.services.health_monitor import is_synthetic_monitor_email
@@ -325,7 +364,11 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             user_agent=user_agent,
             background_tasks=background_tasks,
         )
-        rate_limiter.check("auth_login_failed", f"{client_ip}:{ident_key}", limit=5, window_seconds=900)
+        # Progressive back-off scoped to attacking IP and (IP, account) pair
+        rate_limiter.record_backoff_failure("auth_login_ip_acct_backoff", ip_acct_key, free_attempts=4)
+        rate_limiter.record_backoff_failure("auth_login_ip_backoff", client_ip, free_attempts=5)
+        # Soft per-account telemetry counter (never hard-locks real users on other IPs)
+        rate_limiter.record_backoff_failure("auth_login_account_pressure", ident_key, free_attempts=999999)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(err))
 
 
@@ -341,9 +384,11 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
     client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "")[:512]
     ident_key = _email_rate_key(request.email_or_phone)
+    ip_acct_key = f"{client_ip}:{ident_key}"
     try:
+        rate_limiter.check_backoff("auth_portal_ip_backoff", client_ip)
+        rate_limiter.check_backoff("auth_portal_ip_acct_backoff", ip_acct_key)
         rate_limiter.check("auth_portal_login_ip", client_ip, limit=5, window_seconds=900)
-        rate_limiter.check("auth_portal_login_account", ident_key, limit=5, window_seconds=900)
     except HTTPException:
         record_failed_login(
             endpoint="portal_login",
@@ -354,6 +399,25 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             background_tasks=background_tasks,
         )
         raise
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="login",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_portal_ip_backoff", client_ip, free_attempts=2)
+        record_failed_login(
+            endpoint="portal_login",
+            reason_code="TURNSTILE_FAILED",
+            identifier=request.email_or_phone,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            background_tasks=background_tasks,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile, token = auth_service.login(
             request.email_or_phone,
@@ -363,6 +427,7 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             background_tasks=background_tasks,
             approx_location=extract_approx_location(req.headers),
         )
+        rate_limiter.reset_backoff("auth_portal_ip_acct_backoff", ip_acct_key)
     except EmailVerificationRequiredError as err:
         record_failed_login(
             endpoint="portal_login",
@@ -404,6 +469,8 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             user_agent=user_agent,
             background_tasks=background_tasks,
         )
+        rate_limiter.record_backoff_failure("auth_portal_ip_acct_backoff", ip_acct_key, free_attempts=4)
+        rate_limiter.record_backoff_failure("auth_portal_ip_backoff", client_ip, free_attempts=4)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(err))
 
     if profile.role not in (UserRole.GOVERNMENT, UserRole.SUPER_ADMIN):

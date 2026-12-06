@@ -49,6 +49,7 @@ class RegisterRequest(BaseModel):
     )
     password: str = Field(..., min_length=6, max_length=72, description="Account password")
     preferred_language: str = Field(default="en", max_length=10, description="Default language code")
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096, description="Optional Cloudflare Turnstile token")
 
     @field_validator("name", mode="before")
     @classmethod
@@ -128,6 +129,7 @@ class ResendVerificationRequest(BaseModel):
 class LoginRequest(BaseModel):
     email_or_phone: str = Field(..., min_length=1, max_length=255, description="Email address or mobile phone number")
     password: str = Field(..., min_length=1, max_length=72, description="Account password")
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096, description="Optional Cloudflare Turnstile token")
 
 
 class AuthResponse(BaseModel):

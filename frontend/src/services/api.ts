@@ -434,6 +434,7 @@ export async function registerUser(payload: {
   password?: string;
   preferred_language?: string;
   role?: string;
+  turnstile_token?: string | null;
 }) {
   const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: 'POST',
@@ -493,12 +494,18 @@ export async function resendVerificationOtp(email: string) {
   return await response.json();
 }
 
-export async function loginUser(email_or_phone: string, password: string) {
+export async function loginUser(
+  email_or_phone: string,
+  password: string,
+  turnstile_token?: string | null,
+) {
+  const payload: Record<string, unknown> = { email_or_phone, password };
+  if (turnstile_token) payload.turnstile_token = turnstile_token;
   const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({ email_or_phone, password }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
