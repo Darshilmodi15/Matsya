@@ -14,10 +14,15 @@ import {
   updateSOSStatus,
 } from "@/services/api";
 import {
+  fetchAdminAuditLogs,
   fetchAdminOverview,
+  fetchAdminUserActivity,
   fetchAdminUsers,
   fetchOfficerOverview,
   fetchSystemHealth,
+  forceLogoutAdminUser,
+  suspendAdminUser,
+  unsuspendAdminUser,
   updateUserRole,
 } from "@/services/portal-api";
 
@@ -77,6 +82,10 @@ export default function OperationsPage() {
   const [statusFilter, setStatusFilter] = useState<"ALL" | "RECEIVED" | "RESPONDING">("ALL");
   const [updatingSosId, setUpdatingSosId] = useState<string | null>(null);
   const [updatingRoleUserId, setUpdatingRoleUserId] = useState<string | null>(null);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
+  const [activityLoadingId, setActivityLoadingId] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<any[] | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -142,6 +151,9 @@ export default function OperationsPage() {
       void run("ops.accounts", fetchAdminUsers(), setUsers, true);
       void run("ops.sos", fetchActiveSos(), setSos);
       void run("ops.announcements", fetchGovernmentAnnouncements(), setAnnouncements);
+      if (typeof fetchAdminAuditLogs === "function") {
+        void run("ops.audit", fetchAdminAuditLogs(50), setAuditLogs);
+      }
     } else if (officer) {
       void run("ops.overview", fetchOfficerOverview(), setOverview, true);
       void run("ops.sos", fetchActiveSos(), setSos, true);
@@ -203,6 +215,16 @@ export default function OperationsPage() {
     }
   }
 
+  async function refreshAuditLog() {
+    if (typeof fetchAdminAuditLogs !== "function") return;
+    try {
+      const logs = await fetchAdminAuditLogs(50);
+      setAuditLogs(logs);
+    } catch {
+      /* non-fatal */
+    }
+  }
+
   async function handleRoleChange(userId: string, nextRole: string) {
     setUpdatingRoleUserId(userId);
     setActionError(null);
@@ -213,10 +235,87 @@ export default function OperationsPage() {
         prev ? prev.map((u) => (u.id === userId ? { ...u, ...updated, role: updated.role || nextRole } : u)) : prev,
       );
       setActionNotice(`Updated role for ${updated?.name || "account"} to ${updated?.role || nextRole}.`);
+      void refreshAuditLog();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to update account role.");
     } finally {
       setUpdatingRoleUserId(null);
+    }
+  }
+
+  async function handleToggleSuspend(targetUser: any) {
+    setBusyAccountId(targetUser.id);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      if (targetUser.is_active === false) {
+        const res = await unsuspendAdminUser(targetUser.id);
+        setUsers((prev) =>
+          prev
+            ? prev.map((u) =>
+                u.id === targetUser.id
+                  ? { ...u, is_active: true, suspended_at: null, suspended_reason: null, ...res }
+                  : u,
+              )
+            : prev,
+        );
+        setActionNotice(`Restored account ${targetUser.name}.`);
+      } else {
+        const res = await suspendAdminUser(targetUser.id, "Suspended via Admin Portal");
+        setUsers((prev) =>
+          prev
+            ? prev.map((u) =>
+                u.id === targetUser.id
+                  ? {
+                      ...u,
+                      is_active: false,
+                      suspended_at: res.suspended_at,
+                      suspended_reason: res.suspended_reason,
+                    }
+                  : u,
+              )
+            : prev,
+        );
+        setActionNotice(
+          `Suspended ${targetUser.name} and revoked ${res.revoked_sessions ?? 0} active session(s).`,
+        );
+      }
+      void refreshAuditLog();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update suspension status.");
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleForceLogout(targetUser: any) {
+    setBusyAccountId(targetUser.id);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await forceLogoutAdminUser(targetUser.id);
+      setActionNotice(
+        `Forced logout for ${targetUser.name} (${res.revoked_sessions ?? 0} session(s) revoked).`,
+      );
+      void refreshAuditLog();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to force logout user.");
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleOpenActivity(targetUser: any) {
+    setActivityLoadingId(targetUser.id);
+    setActionError(null);
+    try {
+      const data = await fetchAdminUserActivity(targetUser.id);
+      setSelectedActivity(data);
+      void refreshAuditLog();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to load user activity.");
+    } finally {
+      setActivityLoadingId(null);
     }
   }
 
@@ -479,6 +578,7 @@ export default function OperationsPage() {
                         {t(key as TKey)}
                       </th>
                     ))}
+                    <th className="p-4">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -487,6 +587,11 @@ export default function OperationsPage() {
                       <td className="p-4">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-foreground">{u.name}</span>
+                          {u.is_active === false && (
+                            <span className="inline-flex items-center rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                              Suspended
+                            </span>
+                          )}
                           {Array.isArray(u.suspicion_flags) && u.suspicion_flags.length > 0 && (
                             <span
                               data-testid={`suspicion-badge-${u.id}`}
@@ -558,11 +663,204 @@ export default function OperationsPage() {
                           {!u.email && !u.mobile_number && <span>{t("chat.unavailable")}</span>}
                         </div>
                       </td>
+                      <td className="p-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={activityLoadingId === u.id}
+                            onClick={() => void handleOpenActivity(u)}
+                            className="rounded border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                          >
+                            {activityLoadingId === u.id ? "Loading..." : "Activity"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAccountId === u.id}
+                            onClick={() => void handleForceLogout(u)}
+                            className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+                          >
+                            Force logout
+                          </button>
+                          {u.id !== user?.id && (
+                            <button
+                              type="button"
+                              disabled={busyAccountId === u.id}
+                              onClick={() => void handleToggleSuspend(u)}
+                              className={`rounded border px-2 py-1 text-xs font-medium disabled:opacity-50 ${
+                                u.is_active === false
+                                  ? "border-teal-500/40 bg-teal-500/10 text-teal-700 hover:bg-teal-500/20 dark:text-teal-300"
+                                  : "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                              }`}
+                            >
+                              {u.is_active === false ? "Unsuspend" : "Suspend"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {selectedActivity && (
+              <div
+                data-testid="admin-user-activity-panel"
+                className="border-t border-border bg-muted/20 p-4 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Activity for {selectedActivity.user?.name} ({selectedActivity.user?.email || selectedActivity.user?.id})
+                    </h3>
+                    {selectedActivity.user?.suspended_at && (
+                      <p className="text-xs text-rose-600 dark:text-rose-300">
+                        Suspended: {selectedActivity.user.suspended_reason || "Suspended by admin"} ({date(selectedActivity.user.suspended_at)})
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedActivity(null)}
+                    className="rounded border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 text-xs">
+                  <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                    <h4 className="font-semibold text-foreground">
+                      Logins ({selectedActivity.logins?.length ?? 0})
+                    </h4>
+                    {(selectedActivity.logins || []).length === 0 ? (
+                      <p className="text-muted-foreground">No recorded logins.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {selectedActivity.logins.slice(0, 6).map((s: any) => (
+                          <li key={s.id} className="text-muted-foreground">
+                            <span className="font-medium text-foreground">{s.device_name}</span> · {s.approx_location || "Unknown"} · {date(s.created_at)} {s.active ? "(active)" : "(revoked/expired)"}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                    <h4 className="font-semibold text-foreground">
+                      Chat flags ({selectedActivity.chat_flags?.length ?? 0})
+                    </h4>
+                    {(selectedActivity.chat_flags || []).length === 0 ? (
+                      <p className="text-muted-foreground">No chat safety flags.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {selectedActivity.chat_flags.slice(0, 5).map((c: any) => (
+                          <li key={c.id} className="text-muted-foreground">
+                            <span className="font-mono text-amber-700 dark:text-amber-300">{c.reason}</span>: {c.excerpt}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                    <h4 className="font-semibold text-foreground">
+                      SOS records ({selectedActivity.sos?.length ?? 0})
+                    </h4>
+                    {(selectedActivity.sos || []).length === 0 ? (
+                      <p className="text-muted-foreground">No SOS broadcasts.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {selectedActivity.sos.slice(0, 5).map((r: any) => (
+                          <li key={r.id} className="text-muted-foreground">
+                            <span className="font-mono text-foreground">{r.id}</span> · {r.status} · {r.emergency_nature}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                    <h4 className="font-semibold text-foreground">
+                      Feedback ({selectedActivity.feedback?.length ?? 0})
+                    </h4>
+                    {(selectedActivity.feedback || []).length === 0 ? (
+                      <p className="text-muted-foreground">No feedback submitted.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {selectedActivity.feedback.slice(0, 5).map((f: any) => (
+                          <li key={f.id} className="text-muted-foreground">
+                            <span className="font-semibold text-foreground">{f.rating}/5</span>: {f.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                    <h4 className="font-semibold text-foreground">
+                      Location shares ({selectedActivity.location_shares?.length ?? 0})
+                    </h4>
+                    {(selectedActivity.location_shares || []).length === 0 ? (
+                      <p className="text-muted-foreground">No live location shares.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {selectedActivity.location_shares.slice(0, 5).map((l: any) => (
+                          <li key={l.id} className="font-mono text-muted-foreground">
+                            {Number(l.latitude).toFixed(4)}, {Number(l.longitude).toFixed(4)} · {l.is_active ? "active" : "stopped"}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {admin && Array.isArray(auditLogs) && (
+          <section
+            data-testid="admin-audit-log"
+            className="rounded-xl border border-border bg-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
+              <h2 className="text-lg font-semibold">Admin audit log</h2>
+              <span className="text-xs text-muted-foreground">
+                Every administrative action recorded ({auditLogs.length})
+              </span>
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="p-4 text-sm text-muted-foreground">No admin actions recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                    <tr>
+                      <th className="p-3 font-medium">Time</th>
+                      <th className="p-3 font-medium">Admin</th>
+                      <th className="p-3 font-medium">Action</th>
+                      <th className="p-3 font-medium">Target</th>
+                      <th className="p-3 font-medium">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {auditLogs.map((entry: any) => (
+                      <tr key={entry.id}>
+                        <td className="whitespace-nowrap p-3 text-muted-foreground">
+                          {date(entry.created_at)}
+                        </td>
+                        <td className="p-3">{entry.actor_name || "System"}</td>
+                        <td className="p-3 font-mono text-xs">{entry.action}</td>
+                        <td className="p-3 font-mono text-xs text-muted-foreground">
+                          {entry.resource_type}
+                          {entry.resource_id ? `:${entry.resource_id.slice(0, 8)}` : ""}
+                        </td>
+                        <td className="p-3 font-mono text-xs text-muted-foreground">
+                          {entry.details && Object.keys(entry.details).length > 0
+                            ? JSON.stringify(entry.details)
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
         )}
 

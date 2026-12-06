@@ -27,6 +27,11 @@ vi.mock("@/services/portal-api", () => ({
   fetchAdminUsers: (...args: unknown[]) => portalMocks.fetchAdminUsers(...args),
   fetchOfficerOverview: (...args: unknown[]) => portalMocks.fetchOfficerOverview(...args),
   updateUserRole: (...args: unknown[]) => portalMocks.updateUserRole(...args),
+  fetchAdminAuditLogs: vi.fn().mockResolvedValue([]),
+  fetchAdminUserActivity: vi.fn(),
+  suspendAdminUser: vi.fn(),
+  unsuspendAdminUser: vi.fn(),
+  forceLogoutAdminUser: vi.fn(),
 }));
 
 vi.mock("@/services/api", () => ({

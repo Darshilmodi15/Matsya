@@ -73,3 +73,71 @@ export async function updateUserRole(userId: string, role: string) {
   }
   return await response.json();
 }
+
+export async function suspendAdminUser(userId: string, reason?: string) {
+  const response = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/suspend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(reason ? { reason } : {}),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(extractErrorMessage(err.detail, 'Failed to suspend user')),
+      { status: response.status },
+    );
+  }
+  return await response.json();
+}
+
+export async function unsuspendAdminUser(userId: string) {
+  const response = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/unsuspend`, {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(extractErrorMessage(err.detail, 'Failed to restore user')),
+      { status: response.status },
+    );
+  }
+  return await response.json();
+}
+
+export async function forceLogoutAdminUser(userId: string) {
+  const response = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/force-logout`, {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(extractErrorMessage(err.detail, 'Failed to force logout user')),
+      { status: response.status },
+    );
+  }
+  return await response.json();
+}
+
+export async function fetchAdminUserActivity(userId: string) {
+  const response = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/activity`);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(extractErrorMessage(err.detail, 'Failed to load user activity')),
+      { status: response.status },
+    );
+  }
+  return await response.json();
+}
+
+export async function fetchAdminAuditLogs(limit = 50) {
+  const response = await apiFetch(`/api/admin/audit-logs?limit=${limit}`);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(extractErrorMessage(err.detail, 'Failed to load admin audit log')),
+      { status: response.status },
+    );
+  }
+  return await response.json();
+}

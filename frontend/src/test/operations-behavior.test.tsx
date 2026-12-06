@@ -19,6 +19,11 @@ vi.mock('@/services/portal-api', () => ({
   fetchAdminUsers: vi.fn().mockResolvedValue([]),
   fetchSystemHealth: vi.fn().mockResolvedValue({ overall_status: 'DEGRADED', services: [] }),
   updateUserRole: vi.fn(),
+  fetchAdminAuditLogs: vi.fn().mockResolvedValue([]),
+  fetchAdminUserActivity: vi.fn(),
+  suspendAdminUser: vi.fn(),
+  unsuspendAdminUser: vi.fn(),
+  forceLogoutAdminUser: vi.fn(),
 }));
 import OperationsPage from '@/pages/OperationsPage';
 for (const lang of ['en','hi','gu','mr','ta','te','ml','bn','kn','or','pa'] as const) {
