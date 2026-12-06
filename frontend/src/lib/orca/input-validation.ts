@@ -13,10 +13,8 @@ export const FEEDBACK_CONTACT_MAX_LENGTH = 120;
 
 const URL_SCHEME_RE =
   /(?:https?:\/\/|ftp:\/\/|mailto:|javascript:|data:|vbscript:|file:\/\/|\/\/|\bwww\.)/i;
-const MARKDOWN_LINK_RE = /\[[^\]]*\]\s*\([^)]*\)/;
 const ANGLE_BRACKET_RE = /[<>]/;
 const BRACKET_CHARS_RE = /[[\]()]/;
-const CONTROL_CHARS_RE = /[\r\n\t\u0000-\u001f\u007f]/;
 const LETTER_RE = /\p{L}/u;
 const MARK_RE = /\p{M}/u;
 const STRICT_EMAIL_RE =
@@ -25,6 +23,14 @@ const STRICT_PHONE_RE = /^\+?[0-9][0-9\s-]{5,22}[0-9]$/;
 
 const ALLOWED_PUNCT = new Set(["'", "\u2019", "-", "\u2010", "."]);
 const ALLOWED_HYPHENS = new Set(["-", "\u2010"]);
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function looksLikeDomainInName(text: string): boolean {
   if (text.includes("..") || text.startsWith(".")) return true;
@@ -55,7 +61,7 @@ function looksLikeDomainInName(text: string): boolean {
  * Validate a user display name. Returns null if valid, or a human-readable error message.
  */
 export function validateDisplayName(raw: string): string | null {
-  if (CONTROL_CHARS_RE.test(raw)) {
+  if (hasControlChars(raw)) {
     return "Name contains invalid control characters.";
   }
   const cleaned = raw.trim().replace(/ {2,}/g, " ");
@@ -71,7 +77,7 @@ export function validateDisplayName(raw: string): string | null {
   if (ANGLE_BRACKET_RE.test(cleaned)) {
     return "Name cannot contain angle brackets.";
   }
-  if (MARKDOWN_LINK_RE.test(cleaned) || BRACKET_CHARS_RE.test(cleaned)) {
+  if (BRACKET_CHARS_RE.test(cleaned)) {
     return "Name cannot contain markdown links or brackets.";
   }
   if (URL_SCHEME_RE.test(cleaned) || looksLikeDomainInName(cleaned)) {
@@ -120,7 +126,7 @@ export function validateDisplayName(raw: string): string | null {
  * Validate optional feedback contact field. Returns null if valid or blank, else an error message.
  */
 export function validateFeedbackContact(raw: string): string | null {
-  if (CONTROL_CHARS_RE.test(raw)) {
+  if (hasControlChars(raw)) {
     return "Contact contains invalid control characters.";
   }
   const cleaned = raw.trim();
@@ -131,7 +137,7 @@ export function validateFeedbackContact(raw: string): string | null {
   if (ANGLE_BRACKET_RE.test(cleaned)) {
     return "Contact cannot contain angle brackets.";
   }
-  if (MARKDOWN_LINK_RE.test(cleaned) || BRACKET_CHARS_RE.test(cleaned)) {
+  if (BRACKET_CHARS_RE.test(cleaned)) {
     return "Contact cannot contain markdown links or brackets.";
   }
   if (URL_SCHEME_RE.test(cleaned)) {

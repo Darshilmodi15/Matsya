@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import threading
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 
 # Load backend/.env explicitly
@@ -1417,12 +1417,12 @@ def handle_chat(
     request_record = db.get(ChatRequestRecord, record_id) if record_id else None
     session_id: Optional[str] = request.session_id
     if request_record and not session_id:
-        session_id = str(request_record.conversation_id)
+        session_id = request_record.conversation_id
 
     if not session_id:
         conversation = chat_storage_service.create(db, user.id, request.message[:80])
         db.commit()
-        session_id = str(conversation.id)
+        session_id = conversation.id
 
     request.session_id = session_id
 
@@ -1441,8 +1441,8 @@ def handle_chat(
         if request_record.payload_hash != payload_hash:
             raise HTTPException(status_code=409, detail="CHAT_REQUEST_ID_REUSED")
         if request_record.status == "completed" and request_record.response_json is not None:
-            return ChatResponse.model_validate_json(str(request_record.response_json))
-        previous_claim = cast(datetime, request_record.updated_at)
+            return ChatResponse.model_validate_json(request_record.response_json)
+        previous_claim = request_record.updated_at
         if request_record.status == "processing" and _as_utc(previous_claim) > claim_time - timedelta(minutes=10):
             raise HTTPException(status_code=409, detail="CHAT_REQUEST_IN_PROGRESS")
         # Expired worker leases and failed attempts reuse the persisted user turn.
@@ -1546,7 +1546,7 @@ def handle_chat(
         "switch_location": response.switch_location,
     })
     conversation = chat_storage_service._owned(db, user.id, session_id)
-    if conversation and str(conversation.title) == "New conversation":
+    if conversation and conversation.title == "New conversation":
         setattr(conversation, "title", request.message[:80])
     db.commit()
     return response

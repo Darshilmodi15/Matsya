@@ -109,7 +109,7 @@ def record_failed_login(
                     .first()
                 )
                 if existing is not None:
-                    existing.attempt_count = int(existing.attempt_count or 1) + 1
+                    existing.attempt_count = (existing.attempt_count or 1) + 1
                     existing.updated_at = now
                     if not existing.identifier_masked and masked:
                         existing.identifier_masked = masked
@@ -160,7 +160,7 @@ def record_failed_login(
                 .limit(200)
                 .all()
             )
-            recent_total = sum(int(r.attempt_count or 1) for r in recent_rows)
+            recent_total = sum((r.attempt_count or 1) for r in recent_rows)
             if recent_total >= threshold:
                 should_alert = False
                 with _spike_lock:
@@ -201,7 +201,7 @@ def _enqueue_failed_login_spike_alert(
     reason_counts: Counter[str] = Counter()
     endpoint_counts: Counter[str] = Counter()
     for r in rows:
-        weight = int(r.attempt_count or 1)
+        weight = r.attempt_count or 1
         reason_counts[r.reason_code] += weight
         endpoint_counts[r.endpoint] += weight
     from app.core.email_safety import defang_user_text
@@ -274,7 +274,7 @@ def get_failed_login_summary(
     )
     reason_counter: Counter[str] = Counter()
     for code, cnt in rows_window:
-        reason_counter[code] += int(cnt or 1)
+        reason_counter[code] += cnt or 1
     reason_counts = dict(reason_counter)
 
     recent_rows = (
@@ -290,7 +290,7 @@ def get_failed_login_summary(
             "reason_code": r.reason_code,
             "identifier_masked": r.identifier_masked,
             "ip_address": r.ip_address,
-            "attempt_count": int(r.attempt_count or 1),
+            "attempt_count": r.attempt_count or 1,
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "updated_at": r.updated_at.isoformat() if r.updated_at else None,
         }

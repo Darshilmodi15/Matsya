@@ -65,7 +65,9 @@ def test_k9_persisted_ips_are_truncated_or_hashed_never_raw():
         headers={"CF-Connecting-IP": raw_ip},
     )
     assert login_res.status_code == 200
-    login_jti = decode_token(login_res.json()["access_token"])["jti"]
+    login_payload = decode_token(login_res.json()["access_token"])
+    assert login_payload is not None
+    login_jti = login_payload["jti"]
     with get_db_context() as db:
         sess = db.get(DeviceSession, login_jti)
         assert sess is not None
@@ -192,12 +194,18 @@ def test_k9_purge_expired_security_logs_enforces_90_day_retention():
         # Old records purged/scrubbed; fresh records preserved
         assert db.get(FailedLoginEvent, old_fl_id) is None
         assert db.get(FailedLoginEvent, fresh_fl_id) is not None
-        assert db.get(DeviceSession, old_sess_id).ip_address is None
-        assert db.get(DeviceSession, fresh_sess_id).ip_address == "103.31.107.0/24"
-        assert db.get(AuditLog, old_audit_id).ip_address is None
-        assert db.get(AuditLog, fresh_audit_id).ip_address == "103.31.107.0/24"
-        assert db.get(User, old_user_id).signup_ip_hash is None
-        assert db.get(User, fresh_user_id).signup_ip_hash is not None
+        old_sess = db.get(DeviceSession, old_sess_id)
+        fresh_sess = db.get(DeviceSession, fresh_sess_id)
+        old_audit = db.get(AuditLog, old_audit_id)
+        fresh_audit = db.get(AuditLog, fresh_audit_id)
+        old_user = db.get(User, old_user_id)
+        fresh_user = db.get(User, fresh_user_id)
+        assert old_sess is not None and old_sess.ip_address is None
+        assert fresh_sess is not None and fresh_sess.ip_address == "103.31.107.0/24"
+        assert old_audit is not None and old_audit.ip_address is None
+        assert fresh_audit is not None and fresh_audit.ip_address == "103.31.107.0/24"
+        assert old_user is not None and old_user.signup_ip_hash is None
+        assert fresh_user is not None and fresh_user.signup_ip_hash is not None
 
 
 def test_k9_privacy_policy_discloses_90_day_ip_and_failed_login_retention_all_locales():

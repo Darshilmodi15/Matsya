@@ -112,8 +112,8 @@ def get_all_registered_users(_user: UserProfile = Depends(require_roles(UserRole
                 name=u.name,
                 email=u.email,
                 mobile_number=u.mobile_number,
-                email_verified=bool(u.email_verified),
-                phone_verified=bool(u.phone_verified),
+                email_verified=u.email_verified,
+                phone_verified=u.phone_verified,
                 preferred_language=u.preferred_language,
                 role=UserRole(u.role),
                 operational_region=u.government_profile.jurisdiction_region if u.government_profile else None,
@@ -122,7 +122,7 @@ def get_all_registered_users(_user: UserProfile = Depends(require_roles(UserRole
                 vessel_class=u.preferences.vessel_class if u.preferences else None,
                 created_at=u.created_at.isoformat() if u.created_at else datetime.now(timezone.utc).isoformat(),
                 last_login=u.last_login.isoformat() if u.last_login else None,
-                is_active=bool(u.is_active),
+                is_active=u.is_active,
                 suspended_at=u.suspended_at.isoformat() if u.suspended_at else None,
                 suspended_reason=u.suspended_reason,
                 signup_country=u.signup_country,
@@ -221,7 +221,7 @@ def suspend_user(
             action="ADMIN_SUSPEND_USER",
             resource_type="user",
             resource_id=user_id,
-            details={"reason": reason, "revoked_sessions": int(revoked_count), "target_email": target.email},
+            details={"reason": reason, "revoked_sessions": revoked_count, "target_email": target.email},
             ip_address=get_client_ip(req),
         )
     auth_service._users.pop(user_id, None)
@@ -230,7 +230,7 @@ def suspend_user(
         "is_active": False,
         "suspended_at": now_utc.isoformat(),
         "suspended_reason": reason,
-        "revoked_sessions": int(revoked_count),
+        "revoked_sessions": revoked_count,
     }
 
 
@@ -295,10 +295,10 @@ def force_logout_user(
             action="ADMIN_FORCE_LOGOUT",
             resource_type="user",
             resource_id=user_id,
-            details={"revoked_sessions": int(revoked_count), "target_email": target.email},
+            details={"revoked_sessions": revoked_count, "target_email": target.email},
             ip_address=get_client_ip(req),
         )
-    return {"user_id": user_id, "revoked_sessions": int(revoked_count)}
+    return {"user_id": user_id, "revoked_sessions": revoked_count}
 
 
 @router.get("/api/admin/users/{user_id}/activity")
@@ -379,7 +379,7 @@ def get_user_activity(
                 "email": target.email,
                 "mobile_number": target.mobile_number,
                 "role": target.role,
-                "is_active": bool(target.is_active),
+                "is_active": target.is_active,
                 "suspended_at": target.suspended_at.isoformat() if target.suspended_at else None,
                 "suspended_reason": target.suspended_reason,
                 "signup_country": target.signup_country,
@@ -409,7 +409,7 @@ def get_user_activity(
                     "id": c.id,
                     "reason": c.reason,
                     "excerpt": c.excerpt,
-                    "warning_email_sent": bool(c.warning_email_sent),
+                    "warning_email_sent": c.warning_email_sent,
                     "created_at": c.created_at.isoformat() if c.created_at else None,
                 }
                 for c in chat_flags
@@ -446,7 +446,7 @@ def get_user_activity(
                     "latitude": l.latitude,
                     "longitude": l.longitude,
                     "accuracy_m": l.accuracy_m,
-                    "is_active": bool(l.is_active),
+                    "is_active": l.is_active,
                     "recorded_at": l.recorded_at.isoformat() if l.recorded_at else None,
                     "expires_at": l.expires_at.isoformat() if l.expires_at else None,
                     "stopped_at": l.stopped_at.isoformat() if l.stopped_at else None,
@@ -539,7 +539,7 @@ def list_flagged_chat_misuse(
                 "conversation_id": log.conversation_id,
                 "reason": log.reason,
                 "excerpt": log.excerpt,
-                "warning_email_sent": bool(log.warning_email_sent),
+                "warning_email_sent": log.warning_email_sent,
                 "created_at": log.created_at.isoformat() if log.created_at else None,
             }
             for log, u in rows

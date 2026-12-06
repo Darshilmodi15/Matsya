@@ -96,10 +96,10 @@ def purge_expired_security_logs(
 
     summary = {
         "retention_days": days,
-        "deleted_failed_logins": int(deleted_failed_logins or 0),
-        "scrubbed_session_ips": int(scrubbed_session_ips or 0),
-        "scrubbed_audit_ips": int(scrubbed_audit_ips or 0),
-        "scrubbed_signup_ip_hashes": int(scrubbed_signup_ip_hashes or 0),
+        "deleted_failed_logins": deleted_failed_logins or 0,
+        "scrubbed_session_ips": scrubbed_session_ips or 0,
+        "scrubbed_audit_ips": scrubbed_audit_ips or 0,
+        "scrubbed_signup_ip_hashes": scrubbed_signup_ip_hashes or 0,
     }
     logger.info("security_retention_purge_completed %s", summary)
     return summary

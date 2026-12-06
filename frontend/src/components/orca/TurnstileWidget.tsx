@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { getTurnstileSiteKey } from "@/lib/orca/turnstile";
 
 const TURNSTILE_SCRIPT_SRC =
   "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
@@ -57,10 +58,6 @@ function loadTurnstileScript(): Promise<void> {
   return scriptPromise;
 }
 
-export function getTurnstileSiteKey(): string {
-  return String(import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim();
-}
-
 interface TurnstileWidgetProps {
   action: "login" | "signup";
   onToken: (token: string | null) => void;
@@ -81,7 +78,10 @@ export function TurnstileWidget({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
-  onTokenRef.current = onToken;
+
+  useEffect(() => {
+    onTokenRef.current = onToken;
+  }, [onToken]);
 
   useEffect(() => {
     if (!siteKey) return;

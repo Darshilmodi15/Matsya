@@ -448,13 +448,12 @@ class AuthService:
 
     @staticmethod
     def _cooldown_remaining_seconds(db: Any, user_id: str, now_utc: datetime) -> int:
-        from sqlalchemy import desc
         from app.db.models import EmailVerificationOTP
 
         latest = (
             db.query(EmailVerificationOTP)
             .filter(EmailVerificationOTP.user_id == user_id)
-            .order_by(desc(EmailVerificationOTP.created_at))
+            .order_by(EmailVerificationOTP.created_at.desc())
             .first()
         )
         if not latest or not latest.created_at:
@@ -671,8 +670,8 @@ class AuthService:
                             "name": db_user.name,
                             "email": db_user.email,
                             "mobile_number": db_user.mobile_number,
-                            "email_verified": bool(db_user.email_verified),
-                            "phone_verified": bool(db_user.phone_verified),
+                            "email_verified": db_user.email_verified,
+                            "phone_verified": db_user.phone_verified,
                             "password_hash": db_user.password_hash,
                             "password_salt": db_user.password_salt,
                             "preferred_language": db_user.preferred_language,
@@ -772,7 +771,7 @@ class AuthService:
     ) -> Tuple[UserProfile, str]:
         """Verifies a 6-digit email OTP, activates the account, and issues a session JWT."""
         from fastapi import HTTPException
-        from sqlalchemy import desc, func
+        from sqlalchemy import func
         from sqlalchemy.orm import joinedload
         from app.db.models import EmailVerificationOTP, User
         from app.db.session import get_db_context
@@ -803,7 +802,7 @@ class AuthService:
                             EmailVerificationOTP.user_id == db_user.id,
                             EmailVerificationOTP.consumed_at.is_(None),
                         )
-                        .order_by(desc(EmailVerificationOTP.created_at))
+                        .order_by(EmailVerificationOTP.created_at.desc())
                         .first()
                     )
                     if not otp_row:
@@ -838,7 +837,7 @@ class AuthService:
                                 "email": db_user.email,
                                 "mobile_number": db_user.mobile_number,
                                 "email_verified": True,
-                                "phone_verified": bool(db_user.phone_verified),
+                                "phone_verified": db_user.phone_verified,
                                 "password_hash": db_user.password_hash,
                                 "password_salt": db_user.password_salt,
                                 "preferred_language": db_user.preferred_language,
@@ -1043,8 +1042,8 @@ class AuthService:
                     name=db_user.name,
                     email=db_user.email,
                     mobile_number=db_user.mobile_number,
-                    email_verified=bool(db_user.email_verified),
-                    phone_verified=bool(db_user.phone_verified),
+                    email_verified=db_user.email_verified,
+                    phone_verified=db_user.phone_verified,
                     preferred_language=db_user.preferred_language,
                     role=UserRole(db_user.role),
                     operational_region=db_user.government_profile.jurisdiction_region if db_user.government_profile else None,
@@ -1079,8 +1078,8 @@ class AuthService:
                             "name": db_user.name,
                             "email": db_user.email,
                             "mobile_number": db_user.mobile_number,
-                            "email_verified": bool(db_user.email_verified),
-                            "phone_verified": bool(db_user.phone_verified),
+                            "email_verified": db_user.email_verified,
+                            "phone_verified": db_user.phone_verified,
                             "password_hash": db_user.password_hash,
                             "password_salt": db_user.password_salt,
                             "preferred_language": db_user.preferred_language,
@@ -1126,8 +1125,8 @@ class AuthService:
                         name=u.name,
                         email=u.email,
                         mobile_number=u.mobile_number,
-                        email_verified=bool(u.email_verified),
-                        phone_verified=bool(u.phone_verified),
+                        email_verified=u.email_verified,
+                        phone_verified=u.phone_verified,
                         preferred_language=u.preferred_language,
                         role=UserRole(u.role),
                         operational_region=u.government_profile.jurisdiction_region if u.government_profile else None,
@@ -1199,8 +1198,8 @@ class AuthService:
                     name=db_user.name,
                     email=db_user.email,
                     mobile_number=db_user.mobile_number,
-                    email_verified=bool(db_user.email_verified),
-                    phone_verified=bool(db_user.phone_verified),
+                    email_verified=db_user.email_verified,
+                    phone_verified=db_user.phone_verified,
                     preferred_language=db_user.preferred_language,
                     role=UserRole(db_user.role),
                     operational_region=db_user.government_profile.jurisdiction_region if db_user.government_profile else None,

@@ -283,7 +283,7 @@ def evaluate_static_suspicion_flags(
                 "detail": "Phone number matches a known placeholder, repeated, or sequential pattern.",
             }
         )
-    if is_phone_ip_country_mismatch(mobile_number, ip_country):
+    if ip_country and is_phone_ip_country_mismatch(mobile_number, ip_country):
         expected = "/".join(infer_phone_countries(mobile_number))
         flags.append(
             {

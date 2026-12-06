@@ -133,7 +133,9 @@ def test_k5_idle_session_expiration_and_logout_everywhere(monkeypatch):
     assert login1.status_code == 200
     tok1 = login1.json()["access_token"]
     refresh1 = _extract_cookie_value(_extract_cookie_header(login1))
-    jti1 = decode_token(tok1)["jti"]
+    payload1 = decode_token(tok1)
+    assert payload1 is not None
+    jti1 = payload1["jti"]
 
     # Backdate last_seen_at beyond 30-minute idle threshold
     with get_db_context() as db:

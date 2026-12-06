@@ -220,6 +220,7 @@ def test_k3_turnstile_verification_and_auth_enforcement(monkeypatch, caplog):
 
     # Mock siteverify returning valid success + hostname + action -> accepted
     def fake_ok(self, url, *, data=None, **kwargs):
+        assert data is not None
         assert data["secret"] == secret_val
         assert data["response"] == "valid-token"
         assert data["remoteip"] == "203.0.113.10"

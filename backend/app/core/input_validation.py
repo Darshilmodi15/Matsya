@@ -32,7 +32,6 @@ _ALLOWED_PUNCT = _ALLOWED_APOSTROPHES | _ALLOWED_HYPHENS | {"."}
 _URL_SCHEME_RE = re.compile(
     r"(?i)(?:https?://|ftp://|mailto:|javascript:|data:|vbscript:|file://|//|\bwww\.)"
 )
-_MARKDOWN_LINK_RE = re.compile(r"\[[^\]]*\]\s*\([^)]*\)")
 _ANGLE_BRACKET_RE = re.compile(r"[<>]")
 _BRACKET_CHARS_RE = re.compile(r"[\[\]()]")
 _CONTROL_OR_LINEBREAK_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]")
@@ -130,7 +129,7 @@ def validate_display_name(raw: str) -> str:
         raise ValueError("Name cannot contain '@'.")
     if _ANGLE_BRACKET_RE.search(cleaned):
         raise ValueError("Name cannot contain angle brackets.")
-    if _MARKDOWN_LINK_RE.search(cleaned) or _BRACKET_CHARS_RE.search(cleaned):
+    if _BRACKET_CHARS_RE.search(cleaned):
         raise ValueError("Name cannot contain markdown links or brackets.")
     if _URL_SCHEME_RE.search(cleaned):
         raise ValueError("Name cannot look like a URL or web address.")
@@ -175,6 +174,28 @@ def validate_display_name(raw: str) -> str:
     return cleaned
 
 
+def _has_markdown_link(text: str) -> bool:
+    """Linear-time check for ``[label](target)`` markdown link syntax."""
+    n = len(text)
+    i = 0
+    while i < n:
+        open_b = text.find("[", i)
+        if open_b == -1:
+            return False
+        close_b = text.find("]", open_b + 1)
+        if close_b == -1:
+            return False
+        j = close_b + 1
+        while j < n and text[j].isspace():
+            j += 1
+        if j < n and text[j] == "(":
+            if text.find(")", j + 1) != -1:
+                return True
+            return False
+        i = close_b + 1
+    return False
+
+
 def sanitize_oauth_display_name(raw: Optional[str], fallback: str = "Matsya User") -> str:
     """Return a K1-compliant display name derived from an OAuth provider claim."""
     candidate = (raw or "").strip()
@@ -187,7 +208,7 @@ def sanitize_oauth_display_name(raw: Optional[str], fallback: str = "Matsya User
         # If the claim contains HTML/XSS tags, markdown links, or URLs, refuse to salvage it.
         if (
             _ANGLE_BRACKET_RE.search(candidate)
-            or _MARKDOWN_LINK_RE.search(candidate)
+            or _has_markdown_link(candidate)
             or _URL_SCHEME_RE.search(candidate)
         ):
             return fallback
@@ -240,7 +261,7 @@ def validate_feedback_contact(raw: Optional[str]) -> Optional[str]:
         )
     if _ANGLE_BRACKET_RE.search(cleaned):
         raise ValueError("Contact cannot contain angle brackets.")
-    if _MARKDOWN_LINK_RE.search(cleaned) or _BRACKET_CHARS_RE.search(cleaned):
+    if _BRACKET_CHARS_RE.search(cleaned):
         raise ValueError("Contact cannot contain markdown links or brackets.")
     if _URL_SCHEME_RE.search(cleaned):
         raise ValueError("Contact cannot contain a URL or web address.")

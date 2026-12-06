@@ -38,7 +38,9 @@ def test_k6_idor_user_a_cannot_read_or_modify_user_b_resources():
     headers_a = {"Authorization": f"Bearer {token_a}"}
     headers_b = {"Authorization": f"Bearer {token_b}"}
     user_b_id = user_b_body["user"]["id"]
-    session_b_id = decode_token(token_b)["jti"]
+    payload_b = decode_token(token_b)
+    assert payload_b is not None
+    session_b_id = payload_b["jti"]
 
     # --- 1. Profile & Sessions isolation ---
     assert client.get("/api/user/profile", headers=headers_a).json()["id"] == user_a_body["user"]["id"]

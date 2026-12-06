@@ -118,7 +118,7 @@ class FixedWindowRateLimiter:
             while events and events[0] <= cutoff:
                 events.popleft()
             if len(events) >= limit:
-                retry_after = max(1, int(math.ceil(events[0] + window_seconds - now)))
+                retry_after = max(1, math.ceil(events[0] + window_seconds - now))
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="Too many requests. Please retry later.",
@@ -157,7 +157,7 @@ class FixedWindowRateLimiter:
                 self._backoffs.pop(key, None)
                 return
             if now < blocked_until:
-                wait = max(1, int(math.ceil(blocked_until - now)))
+                wait = max(1, math.ceil(blocked_until - now))
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail=f"Too many failed attempts. Please wait {wait} seconds and try again.",
@@ -186,7 +186,7 @@ class FixedWindowRateLimiter:
                 failures_int = int(failures)
                 if failures_int > free_attempts:
                     idx = min(failures_int - free_attempts - 1, len(effective_steps) - 1)
-                    delay = max(1, int(effective_steps[idx]))
+                    delay = max(1, effective_steps[idx])
                     self._redis_client.setex(block_key, delay, "1")
                     return delay
                 return 0
@@ -207,7 +207,7 @@ class FixedWindowRateLimiter:
             blocked_until = 0.0
             if failures > free_attempts:
                 idx = min(failures - free_attempts - 1, len(effective_steps) - 1)
-                delay = max(1, int(effective_steps[idx]))
+                delay = max(1, effective_steps[idx])
                 blocked_until = now + delay
 
             self._backoffs[key] = (failures, now + max(1, window_seconds), blocked_until)

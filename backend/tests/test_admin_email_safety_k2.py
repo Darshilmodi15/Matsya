@@ -32,6 +32,7 @@ class _CaptureTransport:
         html_body: str | None = None,
         reply_to: str | None = None,
         from_address: str | None = None,
+        idempotency_key: str | None = None,
     ) -> EmailDelivery:
         self.sent.append(
             {
@@ -69,6 +70,26 @@ def test_k2_defang_preserves_plain_coordinates_and_numbers():
     assert "1.8" in out
     assert "18.922000" in out
     assert "1.4.1" in out
+
+
+def test_k2_defang_linear_time_on_adversarial_redos_inputs():
+    import time
+
+    payloads = [
+        "[" + "[\\" * 10000,
+        "[\\](" + "[(]((" * 10000,
+        "0" + ".00" * 10000,
+        "Visit evil.com. and sub.evil.co.uk and evil.com-foo",
+    ]
+    start = time.monotonic()
+    outputs = [defang_user_text(p) for p in payloads]
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 1.0, f"defang_user_text took too long ({elapsed:.3f}s) on adversarial inputs"
+    assert outputs[2] == payloads[2]
+    assert "evil[.]com." in outputs[3]
+    assert "sub[.]evil[.]co[.]uk" in outputs[3]
+    assert "evil[.]com-foo" in outputs[3]
 
 
 def test_k2_all_admin_and_alert_emails_are_plain_text_labeled_and_defanged(monkeypatch):
