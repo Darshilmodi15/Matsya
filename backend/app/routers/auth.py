@@ -3,7 +3,7 @@ Authentication and User Profile Router for Matsya (powered by ORCA).
 """
 from typing import Optional
 import hashlib
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ConfigDict
 import os
@@ -31,9 +31,16 @@ from app.services.auth.auth_service import (
     OTP_RESEND_COOLDOWN_SECONDS,
     OtpAttemptsExceededError,
     OtpCooldownError,
+    REFRESH_COOKIE_NAME,
+    REFRESH_TOKEN_EXPIRE_SECONDS,
+    create_token,
+    hash_refresh_token,
+    is_session_idle_expired,
+    issue_refresh_token_for_session,
     session_is_active,
 )
 from app.services.rate_limit import get_client_ip, rate_limiter
+from app.services.turnstile import verify_turnstile_token
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & User Management"])
 
@@ -106,6 +113,42 @@ def _email_rate_key(email: str) -> str:
     return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
 
 
+def _refresh_cookie_secure() -> bool:
+    raw = os.getenv("COOKIE_SECURE", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _set_refresh_cookie(response: Response, raw_refresh_token: str) -> None:
+    """Attach refresh token strictly in an HttpOnly, Secure, SameSite=Lax cookie (K5)."""
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=raw_refresh_token,
+        max_age=REFRESH_TOKEN_EXPIRE_SECONDS,
+        httponly=True,
+        secure=_refresh_cookie_secure(),
+        samesite="lax",
+        path="/api/auth",
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        httponly=True,
+        secure=_refresh_cookie_secure(),
+        samesite="lax",
+        path="/api/auth",
+    )
+
+
+def _attach_session_refresh_cookie(response: Response, access_token: str) -> None:
+    payload = decode_token(access_token) or {}
+    session_id = payload.get("jti")
+    if session_id:
+        raw_refresh = issue_refresh_token_for_session(session_id)
+        _set_refresh_cookie(response, raw_refresh)
+
+
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_202_ACCEPTED)
 def register_user(request: RegisterRequest, req: Request, background_tasks: BackgroundTasks):
     """
@@ -113,8 +156,20 @@ def register_user(request: RegisterRequest, req: Request, background_tasks: Back
     The account becomes active and receives a session token only after OTP verification.
     """
     client_ip = get_client_ip(req)
+    rate_limiter.check_backoff("auth_register_ip_backoff", client_ip)
     rate_limiter.check("auth_register", client_ip, limit=20, window_seconds=300)
     rate_limiter.check("auth_register_email", _email_rate_key(request.email), limit=5, window_seconds=900)
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="signup",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_register_ip_backoff", client_ip, free_attempts=3)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile = auth_service.register(
             request,
@@ -123,9 +178,22 @@ def register_user(request: RegisterRequest, req: Request, background_tasks: Back
             background_tasks=background_tasks,
         )
         from app.db.session import get_db_context
+        from app.services.auth.suspicion import (
+            evaluate_and_record_signup_suspicion,
+            extract_ip_country,
+        )
         from app.services.notifications.admin_alerts import enqueue_admin_new_signup
 
         with get_db_context() as db:
+            evaluate_and_record_signup_suspicion(
+                db,
+                user_id=profile.id,
+                name=profile.name,
+                email=profile.email,
+                mobile_number=profile.mobile_number,
+                ip_address=client_ip,
+                ip_country=extract_ip_country(req.headers),
+            )
             enqueue_admin_new_signup(
                 db,
                 user_id=profile.id,
@@ -150,7 +218,12 @@ def register_user(request: RegisterRequest, req: Request, background_tasks: Back
 
 
 @router.post("/verify-email", response_model=AuthResponse)
-def verify_email(request: VerifyEmailRequest, req: Request, background_tasks: BackgroundTasks):
+def verify_email(
+    request: VerifyEmailRequest,
+    req: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+):
     """
     Verifies the 6-digit email OTP, activates the account, and returns a Bearer JWT session.
     """
@@ -168,6 +241,7 @@ def verify_email(request: VerifyEmailRequest, req: Request, background_tasks: Ba
             approx_location=extract_approx_location(req.headers),
             background_tasks=background_tasks,
         )
+        _attach_session_refresh_cookie(response, token)
         return AuthResponse(access_token=token, user=profile)
     except OtpAttemptsExceededError as err:
         raise HTTPException(
@@ -209,7 +283,12 @@ def resend_verification(request: ResendVerificationRequest, req: Request, backgr
 
 
 @router.post("/login", response_model=AuthResponse)
-def login_user(request: LoginRequest, req: Request, background_tasks: BackgroundTasks):
+def login_user(
+    request: LoginRequest,
+    req: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+):
     """
     Authenticates user via email/mobile number and password.
     Unverified email accounts are required to verify via OTP before receiving a session token.
@@ -220,9 +299,14 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
     client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "")[:512]
     ident_key = _email_rate_key(request.email_or_phone)
+    ip_acct_key = f"{client_ip}:{ident_key}"
     try:
+        # K3: Per-IP + per-(IP, account) progressive back-off.
+        # Intentionally NEVER hard-locks an account globally across IPs so an attacker
+        # hammering someone's email cannot lock the real user out from their own IP.
+        rate_limiter.check_backoff("auth_login_ip_backoff", client_ip)
+        rate_limiter.check_backoff("auth_login_ip_acct_backoff", ip_acct_key)
         rate_limiter.check("auth_login", client_ip, limit=20, window_seconds=300)
-        rate_limiter.check("auth_login_account", ident_key, limit=10, window_seconds=300)
     except HTTPException:
         record_failed_login(
             endpoint="login",
@@ -233,6 +317,26 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             background_tasks=background_tasks,
         )
         raise
+
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="login",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_login_ip_backoff", client_ip, free_attempts=5)
+        record_failed_login(
+            endpoint="login",
+            reason_code="TURNSTILE_FAILED",
+            identifier=request.email_or_phone,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            background_tasks=background_tasks,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile, token = auth_service.login(
             request.email_or_phone,
@@ -242,6 +346,7 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             background_tasks=background_tasks,
             approx_location=extract_approx_location(req.headers),
         )
+        rate_limiter.reset_backoff("auth_login_ip_acct_backoff", ip_acct_key)
         from app.db.models import DeviceSession
         from app.db.session import get_db_context
         from app.services.health_monitor import is_synthetic_monitor_email
@@ -283,6 +388,7 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
                         background_tasks=background_tasks,
                         commit=False,
                     )
+        _attach_session_refresh_cookie(response, token)
         return AuthResponse(access_token=token, user=profile)
     except EmailVerificationRequiredError as err:
         record_failed_login(
@@ -325,12 +431,21 @@ def login_user(request: LoginRequest, req: Request, background_tasks: Background
             user_agent=user_agent,
             background_tasks=background_tasks,
         )
-        rate_limiter.check("auth_login_failed", f"{client_ip}:{ident_key}", limit=5, window_seconds=900)
+        # Progressive back-off scoped to attacking IP and (IP, account) pair
+        rate_limiter.record_backoff_failure("auth_login_ip_acct_backoff", ip_acct_key, free_attempts=4)
+        rate_limiter.record_backoff_failure("auth_login_ip_backoff", client_ip, free_attempts=5)
+        # Soft per-account telemetry counter (never hard-locks real users on other IPs)
+        rate_limiter.record_backoff_failure("auth_login_account_pressure", ident_key, free_attempts=999999)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(err))
 
 
 @router.post("/portal-login", response_model=AuthResponse)
-def portal_login(request: LoginRequest, req: Request, background_tasks: BackgroundTasks):
+def portal_login(
+    request: LoginRequest,
+    req: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+):
     """
     Strictly rate-limited login endpoint for Matsya Admin (/admin) and Officer (/officer) portals.
     Rejects non-privileged USER accounts with 403.
@@ -341,9 +456,11 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
     client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "")[:512]
     ident_key = _email_rate_key(request.email_or_phone)
+    ip_acct_key = f"{client_ip}:{ident_key}"
     try:
+        rate_limiter.check_backoff("auth_portal_ip_backoff", client_ip)
+        rate_limiter.check_backoff("auth_portal_ip_acct_backoff", ip_acct_key)
         rate_limiter.check("auth_portal_login_ip", client_ip, limit=5, window_seconds=900)
-        rate_limiter.check("auth_portal_login_account", ident_key, limit=5, window_seconds=900)
     except HTTPException:
         record_failed_login(
             endpoint="portal_login",
@@ -354,6 +471,25 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             background_tasks=background_tasks,
         )
         raise
+    ts_result = verify_turnstile_token(
+        request.turnstile_token,
+        remote_ip=client_ip,
+        expected_action="login",
+    )
+    if not ts_result.ok:
+        rate_limiter.record_backoff_failure("auth_portal_ip_backoff", client_ip, free_attempts=2)
+        record_failed_login(
+            endpoint="portal_login",
+            reason_code="TURNSTILE_FAILED",
+            identifier=request.email_or_phone,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            background_tasks=background_tasks,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "TURNSTILE_VERIFICATION_FAILED", "message": ts_result.reason},
+        )
     try:
         profile, token = auth_service.login(
             request.email_or_phone,
@@ -363,6 +499,7 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             background_tasks=background_tasks,
             approx_location=extract_approx_location(req.headers),
         )
+        rate_limiter.reset_backoff("auth_portal_ip_acct_backoff", ip_acct_key)
     except EmailVerificationRequiredError as err:
         record_failed_login(
             endpoint="portal_login",
@@ -404,6 +541,8 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             user_agent=user_agent,
             background_tasks=background_tasks,
         )
+        rate_limiter.record_backoff_failure("auth_portal_ip_acct_backoff", ip_acct_key, free_attempts=4)
+        rate_limiter.record_backoff_failure("auth_portal_ip_backoff", client_ip, free_attempts=4)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(err))
 
     if profile.role not in (UserRole.GOVERNMENT, UserRole.SUPER_ADMIN):
@@ -441,11 +580,17 @@ def portal_login(request: LoginRequest, req: Request, background_tasks: Backgrou
             background_tasks=background_tasks,
             commit=False,
         )
+    _attach_session_refresh_cookie(response, token)
     return AuthResponse(access_token=token, user=profile)
 
 
 @router.post("/google", response_model=AuthResponse)
-def login_with_google(request: GoogleLoginRequest, req: Request, background_tasks: BackgroundTasks):
+def login_with_google(
+    request: GoogleLoginRequest,
+    req: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+):
     """Verify a Google ID token before creating an ordinary Matsya session."""
     from app.services.auth.failed_logins import record_failed_login
     from app.services.notifications.user_emails import extract_approx_location
@@ -510,7 +655,10 @@ def login_with_google(request: GoogleLoginRequest, req: Request, background_task
     # Only Gmail and verified Workspace claims establish current ownership of
     # an email for linking. Other existing accounts require password sign-in.
     authoritative_email = email.lower().endswith("@gmail.com") or bool(id_info.get("hd"))
-    name = str(id_info.get("name") or id_info.get("given_name") or email.split("@")[0])[:255]
+    from app.core.input_validation import sanitize_oauth_display_name
+
+    raw_oauth_name = id_info.get("name") or id_info.get("given_name") or email.split("@")[0]
+    name = sanitize_oauth_display_name(str(raw_oauth_name) if raw_oauth_name else None)
     approx_loc = extract_approx_location(req.headers)
     profile, token = auth_service.login_or_register_google(
         subject=subject, email=email, name=name,
@@ -534,6 +682,20 @@ def login_with_google(request: GoogleLoginRequest, req: Request, background_task
     with get_db_context() as db:
         sess_count = db.query(DeviceSession).filter(DeviceSession.user_id == profile.id).count()
         if sess_count <= 1:
+            from app.services.auth.suspicion import (
+                evaluate_and_record_signup_suspicion,
+                extract_ip_country,
+            )
+
+            evaluate_and_record_signup_suspicion(
+                db,
+                user_id=profile.id,
+                name=profile.name,
+                email=profile.email,
+                mobile_number=profile.mobile_number,
+                ip_address=client_ip,
+                ip_country=extract_ip_country(req.headers),
+            )
             enqueue_admin_new_signup(
                 db,
                 user_id=profile.id,
@@ -571,7 +733,97 @@ def login_with_google(request: GoogleLoginRequest, req: Request, background_task
                 background_tasks=background_tasks,
                 commit=False,
             )
+    _attach_session_refresh_cookie(response, token)
     return AuthResponse(access_token=token, user=profile)
+
+
+@router.post("/refresh", response_model=AuthResponse)
+def refresh_session_token(
+    req: Request,
+    response: Response,
+    matsya_refresh_token: Optional[str] = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
+):
+    """Rotate a single-use HttpOnly refresh cookie into a fresh access JWT + rotated refresh cookie (K5)."""
+    from datetime import datetime, timezone
+    from app.db.models import DeviceSession
+    from app.db.session import get_db_context
+    from app.services.notifications.user_emails import extract_approx_location
+
+    client_ip = get_client_ip(req)
+    rate_limiter.check("auth_refresh", client_ip, limit=30, window_seconds=300)
+    raw_token = (matsya_refresh_token or "").strip()
+    if not raw_token:
+        _clear_refresh_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing refresh token cookie.",
+        )
+
+    digest = hash_refresh_token(raw_token)
+    now_utc = datetime.now(timezone.utc)
+    with get_db_context() as db:
+        session = (
+            db.query(DeviceSession)
+            .filter(DeviceSession.refresh_token_hash == digest)
+            .first()
+        )
+        if not session:
+            _clear_refresh_cookie(response)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or already rotated refresh token.",
+            )
+        if session.revoked_at is not None:
+            _clear_refresh_cookie(response)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked.",
+            )
+        ref_exp = session.refresh_expires_at
+        if ref_exp is not None:
+            if ref_exp.tzinfo is None:
+                ref_exp = ref_exp.replace(tzinfo=timezone.utc)
+            if ref_exp <= now_utc:
+                session.revoked_at = now_utc
+                session.refresh_token_hash = None
+                _clear_refresh_cookie(response)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token expired. Please sign in again.",
+                )
+        if is_session_idle_expired(session, now_utc):
+            session.revoked_at = now_utc
+            session.refresh_token_hash = None
+            _clear_refresh_cookie(response)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired due to inactivity. Please sign in again.",
+            )
+
+        user_id = session.user_id
+        # Immediately invalidate old refresh token (single-use rotation)
+        session.revoked_at = now_utc
+        session.refresh_token_hash = None
+        db.flush()
+
+    profile = auth_service.get_user_by_id(user_id)
+    if not profile:
+        _clear_refresh_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account is inactive or no longer exists.",
+        )
+
+    new_access_token = create_token(
+        user_id=profile.id,
+        role=profile.role.value,
+        email_or_phone=profile.email or profile.mobile_number or "",
+        user_agent=req.headers.get("user-agent", "")[:512],
+        ip_address=client_ip,
+        approx_location=extract_approx_location(req.headers),
+    )
+    _attach_session_refresh_cookie(response, new_access_token)
+    return AuthResponse(access_token=new_access_token, user=profile)
 
 
 # User profile routes mounted at /api/user
@@ -746,13 +998,38 @@ def list_sessions(user: UserProfile = Depends(get_current_user_from_header), aut
     if not payload or not payload.get("jti"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token.")
     current = payload["jti"]
+    now_utc = datetime.now(timezone.utc)
     with get_db_context() as db:
-        rows = db.query(DeviceSession).filter(DeviceSession.user_id == user.id,
-            DeviceSession.revoked_at.is_(None), DeviceSession.expires_at > datetime.now(timezone.utc)).all()
-        return [{"id": row.id, "device_name": row.device_name or "Unknown Device",
-                 "user_agent": row.user_agent, "ip_address": row.ip_address,
-                 "created_at": row.created_at, "last_seen_at": row.last_seen_at,
-                 "expires_at": row.expires_at, "current": row.id == current} for row in rows]
+        rows = (
+            db.query(DeviceSession)
+            .filter(
+                DeviceSession.user_id == user.id,
+                DeviceSession.revoked_at.is_(None),
+                DeviceSession.expires_at > now_utc,
+            )
+            .order_by(DeviceSession.last_seen_at.desc(), DeviceSession.created_at.desc())
+            .all()
+        )
+        active = []
+        for row in rows:
+            if is_session_idle_expired(row, now_utc):
+                row.revoked_at = now_utc
+                row.refresh_token_hash = None
+                continue
+            active.append(
+                {
+                    "id": row.id,
+                    "device_name": row.device_name or "Unknown Device",
+                    "user_agent": row.user_agent,
+                    "ip_address": row.ip_address,
+                    "approx_location": row.approx_location,
+                    "created_at": row.created_at,
+                    "last_seen_at": row.last_seen_at,
+                    "expires_at": row.expires_at,
+                    "current": row.id == current,
+                }
+            )
+        return active
 
 
 def revoke_sessions(user_id: str, session_id: Optional[str] = None):
@@ -763,21 +1040,46 @@ def revoke_sessions(user_id: str, session_id: Optional[str] = None):
         query = db.query(DeviceSession).filter(DeviceSession.user_id == user_id)
         if session_id is not None:
             query = query.filter(DeviceSession.id == session_id)
-        if not query.update({DeviceSession.revoked_at: datetime.now(timezone.utc)}, synchronize_session=False):
+        if not query.update(
+            {
+                DeviceSession.revoked_at: datetime.now(timezone.utc),
+                DeviceSession.refresh_token_hash: None,
+            },
+            synchronize_session=False,
+        ):
             raise HTTPException(status_code=404, detail="Session not found.")
     return {"revoked": True}
 
 
 @router.post("/logout")
-def logout(user: UserProfile = Depends(get_current_user_from_header), authorization: str = Header(...)):
+def logout(
+    response: Response,
+    user: UserProfile = Depends(get_current_user_from_header),
+    authorization: str = Header(...),
+):
     payload = decode_token(_extract_bearer_token(authorization))
     if not payload or not payload.get("jti"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token.")
+    _clear_refresh_cookie(response)
     return revoke_sessions(user.id, payload["jti"])
 
 
+@router.post("/logout-all")
+def logout_everywhere(
+    response: Response,
+    user: UserProfile = Depends(get_current_user_from_header),
+):
+    """Revoke every active session for the authenticated user and clear the refresh cookie (K5)."""
+    _clear_refresh_cookie(response)
+    return revoke_sessions(user.id)
+
+
 @router.delete("/sessions")
-def revoke_all_sessions(user: UserProfile = Depends(get_current_user_from_header)):
+def revoke_all_sessions(
+    response: Response,
+    user: UserProfile = Depends(get_current_user_from_header),
+):
+    _clear_refresh_cookie(response)
     return revoke_sessions(user.id)
 
 

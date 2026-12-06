@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
+from app.core.email_safety import defang_user_text, format_user_supplied_field
 from app.db.models import DeviceSession, User
 from app.services.notifications.outbox import EmailCategory, enqueue_email
 from app.services.notifications.user_emails import format_ist_time, parse_user_agent
@@ -67,6 +68,7 @@ def _enqueue_admin_email(
     admin_to = get_admin_notify_email()
     if not admin_to:
         return None
+    safe_subject = _scrub(subject).replace("\r", " ").replace("\n", " ").strip()
     safe_body = "\n".join(_scrub(line) for line in lines) + "\n"
     return enqueue_email(
         db,
@@ -74,9 +76,9 @@ def _enqueue_admin_email(
         to_address=admin_to,
         from_address=get_admin_alert_from(),
         reply_to=None,
-        subject=_scrub(subject),
+        subject=safe_subject,
         text_body=safe_body,
-        html_body=None,
+        html_body=None,  # K2: Strictly plain text only for admin and alert emails
         language="en",
         idempotency_key=idempotency_key,
         priority=priority,
@@ -85,6 +87,9 @@ def _enqueue_admin_email(
         background_tasks=background_tasks,
         commit=commit,
     )
+
+
+_UNTRUSTED_NOTE = "Note: values labeled (user-supplied) are untrusted input with links defanged."
 
 
 def enqueue_admin_new_signup(
@@ -101,17 +106,21 @@ def enqueue_admin_new_signup(
     commit: bool = True,
 ):
     time_ist = format_ist_time(created_at)
+    safe_name = defang_user_text(name, single_line=True) or "Unknown"
+    safe_ident = defang_user_text(email or mobile_number or user_id, single_line=True)
+    safe_mobile = defang_user_text(mobile_number, single_line=True)
     return _enqueue_admin_email(
         db,
-        subject=f"[Matsya Signup] {name} ({email or mobile_number or user_id})",
+        subject=f"[Matsya Signup] {safe_name} ({safe_ident})",
         lines=[
             "New Matsya user signup",
+            _UNTRUSTED_NOTE,
             "",
-            f"Name: {name}",
-            f"Email: {email or 'None'}",
-            f"Mobile: {mobile_number or 'None'} (not verified)",
+            format_user_supplied_field("Name", name),
+            format_user_supplied_field("Email", email),
+            f"Mobile (user-supplied): {safe_mobile or 'None'} (not verified)",
             f"Method: {method}",
-            f"Language: {language}",
+            f"Language: {defang_user_text(language, single_line=True) or 'en'}",
             f"Time (IST): {time_ist}",
             f"User ID: {user_id}",
         ],
@@ -145,6 +154,8 @@ def enqueue_admin_user_login(
 
     _, _, device_name = parse_user_agent(user_agent)
     time_ist = format_ist_time(signed_in_at)
+    safe_name = defang_user_text(name, single_line=True) or "Unknown"
+    safe_place = defang_user_text(approx_location, single_line=True) or "Unknown city"
     idem_key = (
         f"admin-first-login:{user_id}"
         if mode == "first_login_only"
@@ -152,15 +163,16 @@ def enqueue_admin_user_login(
     )
     return _enqueue_admin_email(
         db,
-        subject=f"[Matsya Login] {name} — {device_name}",
+        subject=f"[Matsya Login] {safe_name} — {device_name}",
         lines=[
             "Matsya user login",
+            _UNTRUSTED_NOTE,
             "",
-            f"Name: {name}",
-            f"Email: {email or 'None'}",
+            format_user_supplied_field("Name", name),
+            format_user_supplied_field("Email", email),
             f"Time (IST): {time_ist}",
-            f"Device: {device_name}",
-            f"Approximate place: {approx_location or 'Unknown city'}",
+            f"Device: {defang_user_text(device_name, single_line=True)}",
+            f"Approximate place: {safe_place}",
             f"Alert mode: {mode}",
         ],
         priority=25,
@@ -198,13 +210,18 @@ def enqueue_admin_daily_login_digest(
     day_key = now_utc.strftime("%Y-%m-%d")
     lines = [
         f"Matsya Daily Login Digest ({format_ist_time(now_utc)})",
+        _UNTRUSTED_NOTE,
         f"Total logins in last 24h: {len(rows)}",
         "",
     ]
     for sess, user in rows:
+        safe_name = defang_user_text(user.name, single_line=True) or "Unknown"
+        safe_email = defang_user_text(user.email, single_line=True) if user.email else user.id
+        safe_device = defang_user_text(sess.device_name, single_line=True) or "Web Browser"
+        safe_place = defang_user_text(sess.approx_location, single_line=True) or "Unknown city"
         lines.append(
-            f"- {user.name} ({user.email or user.id}) | {format_ist_time(sess.created_at)} | "
-            f"{sess.device_name or 'Web Browser'} | {sess.approx_location or 'Unknown city'}"
+            f"- User (user-supplied): {safe_name} ({safe_email}) | {format_ist_time(sess.created_at)} | "
+            f"{safe_device} | {safe_place}"
         )
     return _enqueue_admin_email(
         db,
@@ -236,18 +253,22 @@ def enqueue_admin_portal_login(
     """Always alert ADMIN_NOTIFY_EMAIL on every Admin or Officer portal login."""
     _, _, device_name = parse_user_agent(user_agent)
     time_ist = format_ist_time(signed_in_at)
+    safe_name = defang_user_text(name, single_line=True) or "Unknown"
+    safe_ident = defang_user_text(email or user_id, single_line=True)
+    safe_place = defang_user_text(approx_location, single_line=True) or "Unknown city"
     return _enqueue_admin_email(
         db,
-        subject=f"[Matsya Portal Login] {role}: {name} ({email or user_id})",
+        subject=f"[Matsya Portal Login] {role}: {safe_name} ({safe_ident})",
         lines=[
             "Privileged Matsya portal login",
+            _UNTRUSTED_NOTE,
             "",
             f"Role: {role}",
-            f"Name: {name}",
-            f"Email: {email or 'None'}",
+            format_user_supplied_field("Name", name),
+            format_user_supplied_field("Email", email),
             f"Time (IST): {time_ist}",
-            f"Device: {device_name}",
-            f"Approximate place: {approx_location or 'Unknown city'}",
+            f"Device: {defang_user_text(device_name, single_line=True)}",
+            f"Approximate place: {safe_place}",
             f"IP: {ip_address or 'Unknown'}",
         ],
         priority=5,
@@ -283,27 +304,34 @@ def enqueue_admin_sos_alert(
     time_ist = format_ist_time(recorded_at)
     maps_url = f"https://www.google.com/maps?q={lat:.6f},{lon:.6f}"
     acc = f"±{round(accuracy_m)} m" if accuracy_m is not None else "Not reported"
+    safe_phone = defang_user_text(contact_phone, single_line=True)
     phone_str = (
-        f"{contact_phone} ({'Verified' if phone_verified else 'Not verified'})"
-        if contact_phone
+        f"{safe_phone} ({'Verified' if phone_verified else 'Not verified'})"
+        if safe_phone
         else "None"
     )
+    safe_reporter = defang_user_text(reporter_name, single_line=True) or "Unknown"
+    safe_email = defang_user_text(reporter_email, single_line=True) or "No email"
+    safe_vessel = defang_user_text(vessel_name, single_line=True) or "Unknown"
+    safe_nature = defang_user_text(emergency_nature, single_line=True) or "Unspecified"
+    safe_notes = defang_user_text(notes) if notes else "None"
     return _enqueue_admin_email(
         db,
-        subject=f"[URGENT SOS] {sos_id} — {emergency_nature} ({assigned_mrcc})",
+        subject=f"[URGENT SOS] {sos_id} — {safe_nature} ({assigned_mrcc})",
         lines=[
             "URGENT: Maritime SOS Recorded on Matsya",
+            _UNTRUSTED_NOTE,
             "",
             f"SOS ID: {sos_id}",
             f"Time (IST): {time_ist}",
             f"Coordinates: {lat:.6f}, {lon:.6f} ({acc})",
-            f"Google Maps: {maps_url}",
+            f"Google Maps (system-generated): {maps_url}",
             f"Assigned MRCC: {assigned_mrcc}",
-            f"Reporter: {reporter_name} ({reporter_email or 'No email'})",
-            f"Contact phone: {phone_str}",
-            f"Vessel: {vessel_name} (Crew: {crew_count})",
-            f"Nature: {emergency_nature}",
-            f"Notes: {notes or 'None'}",
+            f"Reporter (user-supplied): {safe_reporter} ({safe_email})",
+            f"Contact phone (user-supplied): {phone_str}",
+            f"Vessel (user-supplied): {safe_vessel} (Crew: {crew_count})",
+            f"Nature (user-supplied): {safe_nature}",
+            f"Notes (user-supplied): {safe_notes}",
         ],
         priority=1,
         event_name="admin_sos_alert",
@@ -331,21 +359,27 @@ def enqueue_admin_feedback_alert(
     commit: bool = True,
 ):
     time_ist = format_ist_time(created_at)
+    safe_sender = defang_user_text(user_name or contact, single_line=True) or "Visitor"
+    safe_user_name = defang_user_text(user_name, single_line=True) or "Anonymous"
+    safe_user_email = defang_user_text(user_email, single_line=True) or "No account email"
+    safe_page = defang_user_text(page_path, single_line=True) or "Unknown"
+    safe_message = defang_user_text(message)
     return _enqueue_admin_email(
         db,
-        subject=f"[Matsya Feedback] {rating}/5 from {user_name or contact or 'Visitor'}",
+        subject=f"[Matsya Feedback] {rating}/5 from {safe_sender}",
         lines=[
             "Full user feedback submitted on Matsya",
+            _UNTRUSTED_NOTE,
             "",
             f"Feedback ID: {feedback_id}",
             f"Rating: {rating}/5",
-            f"User: {user_name or 'Anonymous'} ({user_email or 'No account email'} | ID: {user_id or 'anon'})",
-            f"Contact provided: {contact or 'None'}",
-            f"Page: {page_path or 'Unknown'} | Language: {language or 'en'}",
+            f"User (user-supplied): {safe_user_name} ({safe_user_email} | ID: {user_id or 'anon'})",
+            format_user_supplied_field("Contact", contact),
+            f"Page (user-supplied): {safe_page} | Language: {defang_user_text(language, single_line=True) or 'en'}",
             f"Time (IST): {time_ist}",
             "",
-            "Message:",
-            message,
+            "Message (user-supplied):",
+            safe_message,
         ],
         priority=20,
         event_name="admin_feedback",
@@ -370,20 +404,24 @@ def enqueue_admin_chat_misuse_alert(
     commit: bool = True,
 ):
     time_ist = format_ist_time(flagged_at)
+    safe_user_name = defang_user_text(user_name, single_line=True) or "Unknown"
+    safe_user_email = defang_user_text(user_email, single_line=True) or "No email"
+    safe_excerpt = defang_user_text(excerpt[:400])
     return _enqueue_admin_email(
         db,
         subject=f"[Matsya Chat Misuse] {reason} — {flags_24h} flag(s) in 24h",
         lines=[
             "Flagged chat message for admin review",
+            _UNTRUSTED_NOTE,
             "",
             f"Log ID: {log_id}",
-            f"User: {user_name} ({user_email or 'No email'} | ID: {user_id})",
+            f"User (user-supplied): {safe_user_name} ({safe_user_email} | ID: {user_id})",
             f"Reason: {reason}",
             f"Flags in last 24h: {flags_24h}",
             f"Time (IST): {time_ist}",
             "",
-            "Excerpt:",
-            excerpt[:400],
+            "Excerpt (user-supplied):",
+            safe_excerpt,
         ],
         priority=15,
         event_name="admin_chat_misuse",

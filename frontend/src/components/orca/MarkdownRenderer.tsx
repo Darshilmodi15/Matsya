@@ -69,20 +69,26 @@ function parseInline(text: string): React.ReactNode[] {
     } else if (matchedStr.startsWith("[") && matchedStr.includes("](") && matchedStr.endsWith(")")) {
       const linkMatch = matchedStr.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch) {
-        const [, linkText, href] = linkMatch;
+        const [, linkText, rawHref] = linkMatch;
+        const href = rawHref.trim();
         // Verify href is safe (http, https, mailto, tel, or single-leading-slash relative path)
         const isSafe = /^(https?:\/\/|mailto:|tel:|\/(?!\/|\\))/i.test(href);
-        tokens.push(
-          <a
-            key={key++}
-            href={isSafe ? href : "#"}
-            target={isSafe && href.startsWith("http") ? "_blank" : undefined}
-            rel={isSafe && href.startsWith("http") ? "noopener noreferrer" : undefined}
-            className="text-teal-400 underline underline-offset-2 hover:text-teal-300 transition-colors font-medium"
-          >
-            {linkText}
-          </a>
-        );
+        const isHttp = /^https?:\/\//i.test(href);
+        if (!isSafe) {
+          tokens.push(<span key={key++}>{linkText}</span>);
+        } else {
+          tokens.push(
+            <a
+              key={key++}
+              href={href}
+              target={isHttp ? "_blank" : undefined}
+              rel={isHttp ? "noopener noreferrer" : undefined}
+              className="text-teal-400 underline underline-offset-2 hover:text-teal-300 transition-colors font-medium"
+            >
+              {linkText}
+            </a>
+          );
+        }
       } else {
         tokens.push(matchedStr);
       }

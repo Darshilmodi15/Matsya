@@ -86,6 +86,10 @@ ENVIRONMENT = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT", "development")).
 _raw_jwt_secret = os.getenv("JWT_SECRET_KEY") or os.getenv("JWT_SECRET") or os.getenv("ORCA_JWT_SECRET")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_EXPIRY_SECONDS = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")) * 60
+MAX_ACTIVE_SESSIONS = max(1, min(50, int(os.getenv("MAX_ACTIVE_SESSIONS", "5"))))
+SESSION_IDLE_TIMEOUT_MINUTES = max(5, min(43200, int(os.getenv("SESSION_IDLE_TIMEOUT_MINUTES", "1440"))))
+REFRESH_TOKEN_EXPIRE_SECONDS = max(3600, int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7")) * 86400)
+REFRESH_COOKIE_NAME = "matsya_refresh_token"
 
 if JWT_ALGORITHM != "HS256":
     raise RuntimeError("Matsya currently supports JWT_ALGORITHM=HS256 only.")
@@ -149,6 +153,73 @@ def _b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
+def hash_refresh_token(raw_token: str) -> str:
+    """Compute a keyed HMAC-SHA256 digest of a raw refresh token."""
+    return hmac.new(
+        JWT_SECRET.encode("utf-8"),
+        f"refresh:{raw_token}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _enforce_session_cap(db: Any, user_id: str, now_utc: datetime, max_sessions: int = MAX_ACTIVE_SESSIONS) -> None:
+    """Revoke oldest active sessions so the user never exceeds `max_sessions` concurrent sessions (K5)."""
+    from app.db.models import DeviceSession
+
+    active_rows = (
+        db.query(DeviceSession)
+        .filter(
+            DeviceSession.user_id == user_id,
+            DeviceSession.revoked_at.is_(None),
+            DeviceSession.expires_at > now_utc,
+        )
+        .order_by(DeviceSession.last_seen_at.asc(), DeviceSession.created_at.asc())
+        .all()
+    )
+    overflow = len(active_rows) - (max_sessions - 1)
+    if overflow > 0:
+        for old_row in active_rows[:overflow]:
+            old_row.revoked_at = now_utc
+            old_row.refresh_token_hash = None
+
+
+def issue_refresh_token_for_session(session_id: str, db: Optional[Any] = None) -> str:
+    """Mint a single-use refresh token and persist only its HMAC hash on `DeviceSession` (K5)."""
+    from app.db.models import DeviceSession
+    from app.db.session import get_db_context
+
+    raw_refresh = secrets.token_urlsafe(32)
+    digest = hash_refresh_token(raw_refresh)
+    now_utc = datetime.now(timezone.utc)
+    refresh_exp = now_utc + timedelta(seconds=REFRESH_TOKEN_EXPIRE_SECONDS)
+
+    def _apply(target_db: Any) -> None:
+        row = target_db.get(DeviceSession, session_id)
+        if row is not None:
+            row.refresh_token_hash = digest
+            row.refresh_rotated_at = now_utc
+            row.refresh_expires_at = refresh_exp
+            target_db.add(row)
+
+    if db is not None:
+        _apply(db)
+    else:
+        with get_db_context() as owned_db:
+            _apply(owned_db)
+    return raw_refresh
+
+
+def is_session_idle_expired(session: Any, now_utc: Optional[datetime] = None) -> bool:
+    """Return True if a session has been idle longer than SESSION_IDLE_TIMEOUT_MINUTES."""
+    now = now_utc or datetime.now(timezone.utc)
+    last_activity = session.last_seen_at or session.created_at
+    if last_activity is None:
+        return False
+    last_utc = _as_utc(last_activity)
+    idle_limit = timedelta(minutes=int(os.getenv("SESSION_IDLE_TIMEOUT_MINUTES", str(SESSION_IDLE_TIMEOUT_MINUTES))))
+    return (now - last_utc) > idle_limit
+
+
 def create_token(
     user_id: str,
     role: str,
@@ -158,7 +229,7 @@ def create_token(
     db: Optional[Any] = None,
     approx_location: Optional[str] = None,
 ) -> str:
-    """Generate a standards-compliant, minimal HS256 JWT and persist DeviceSession."""
+    """Generate a standards-compliant, minimal HS256 JWT and persist DeviceSession (capped at MAX_ACTIVE_SESSIONS)."""
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": user_id,
@@ -173,10 +244,12 @@ def create_token(
     signature = _b64url(hmac.new(JWT_SECRET.encode(), signing_input, hashlib.sha256).digest())
     from app.db.models import DeviceSession
     from app.db.session import get_db_context
+    from app.services.auth.ip_retention import truncate_ip_address
     from app.services.notifications.user_emails import parse_user_agent
 
     browser_name, os_name, device_name = parse_user_agent(user_agent)
     now_utc = datetime.fromtimestamp(payload["iat"], timezone.utc)
+    truncated_ip = truncate_ip_address(ip_address)
     session_row = DeviceSession(
         id=payload["jti"],
         user_id=user_id,
@@ -185,15 +258,18 @@ def create_token(
         browser_name=browser_name[:64] if browser_name else None,
         os_name=os_name[:64] if os_name else None,
         approx_location=(approx_location or "Unknown city")[:160],
-        ip_address=ip_address[:45] if ip_address else None,
+        ip_address=truncated_ip[:45] if truncated_ip else None,
         created_at=now_utc,
         last_seen_at=now_utc,
         expires_at=datetime.fromtimestamp(payload["exp"], timezone.utc),
     )
+    max_sessions = max(1, min(50, int(os.getenv("MAX_ACTIVE_SESSIONS", str(MAX_ACTIVE_SESSIONS)))))
     if db is not None:
+        _enforce_session_cap(db, user_id, now_utc, max_sessions=max_sessions)
         db.add(session_row)
     else:
         with get_db_context() as owned_db:
+            _enforce_session_cap(owned_db, user_id, now_utc, max_sessions=max_sessions)
             owned_db.add(session_row)
     return f"{header_b64}.{payload_b64}.{signature}"
 
@@ -227,6 +303,7 @@ def session_is_active(payload: Dict[str, Any]) -> bool:
     try:
         from app.db.models import DeviceSession
         from app.db.session import get_db_context
+        now_utc = datetime.now(timezone.utc)
         with get_db_context() as db:
             session = db.get(DeviceSession, jti)
             if not session:
@@ -235,10 +312,18 @@ def session_is_active(payload: Dict[str, Any]) -> bool:
                 return False
             if session.revoked_at is not None:
                 return False
-            expires_at = session.expires_at
-            if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-            return expires_at > datetime.now(timezone.utc)
+            expires_at = _as_utc(session.expires_at)
+            if expires_at <= now_utc:
+                return False
+            if is_session_idle_expired(session, now_utc):
+                session.revoked_at = now_utc
+                session.refresh_token_hash = None
+                return False
+            # Throttled sliding last_seen_at update (at most once per 60s)
+            last_seen = _as_utc(session.last_seen_at) if session.last_seen_at else None
+            if last_seen is None or (now_utc - last_seen) >= timedelta(seconds=60):
+                session.last_seen_at = now_utc
+            return True
     except Exception as err:
         logger.warning("DeviceSession verification unavailable: %s", type(err).__name__)
         from fastapi import HTTPException
@@ -363,13 +448,12 @@ class AuthService:
 
     @staticmethod
     def _cooldown_remaining_seconds(db: Any, user_id: str, now_utc: datetime) -> int:
-        from sqlalchemy import desc
         from app.db.models import EmailVerificationOTP
 
         latest = (
             db.query(EmailVerificationOTP)
             .filter(EmailVerificationOTP.user_id == user_id)
-            .order_by(desc(EmailVerificationOTP.created_at))
+            .order_by(EmailVerificationOTP.created_at.desc())
             .first()
         )
         if not latest or not latest.created_at:
@@ -586,8 +670,8 @@ class AuthService:
                             "name": db_user.name,
                             "email": db_user.email,
                             "mobile_number": db_user.mobile_number,
-                            "email_verified": bool(db_user.email_verified),
-                            "phone_verified": bool(db_user.phone_verified),
+                            "email_verified": db_user.email_verified,
+                            "phone_verified": db_user.phone_verified,
                             "password_hash": db_user.password_hash,
                             "password_salt": db_user.password_salt,
                             "preferred_language": db_user.preferred_language,
@@ -687,7 +771,7 @@ class AuthService:
     ) -> Tuple[UserProfile, str]:
         """Verifies a 6-digit email OTP, activates the account, and issues a session JWT."""
         from fastapi import HTTPException
-        from sqlalchemy import desc, func
+        from sqlalchemy import func
         from sqlalchemy.orm import joinedload
         from app.db.models import EmailVerificationOTP, User
         from app.db.session import get_db_context
@@ -718,7 +802,7 @@ class AuthService:
                             EmailVerificationOTP.user_id == db_user.id,
                             EmailVerificationOTP.consumed_at.is_(None),
                         )
-                        .order_by(desc(EmailVerificationOTP.created_at))
+                        .order_by(EmailVerificationOTP.created_at.desc())
                         .first()
                     )
                     if not otp_row:
@@ -753,7 +837,7 @@ class AuthService:
                                 "email": db_user.email,
                                 "mobile_number": db_user.mobile_number,
                                 "email_verified": True,
-                                "phone_verified": bool(db_user.phone_verified),
+                                "phone_verified": db_user.phone_verified,
                                 "password_hash": db_user.password_hash,
                                 "password_salt": db_user.password_salt,
                                 "preferred_language": db_user.preferred_language,
@@ -958,8 +1042,8 @@ class AuthService:
                     name=db_user.name,
                     email=db_user.email,
                     mobile_number=db_user.mobile_number,
-                    email_verified=bool(db_user.email_verified),
-                    phone_verified=bool(db_user.phone_verified),
+                    email_verified=db_user.email_verified,
+                    phone_verified=db_user.phone_verified,
                     preferred_language=db_user.preferred_language,
                     role=UserRole(db_user.role),
                     operational_region=db_user.government_profile.jurisdiction_region if db_user.government_profile else None,
@@ -994,8 +1078,8 @@ class AuthService:
                             "name": db_user.name,
                             "email": db_user.email,
                             "mobile_number": db_user.mobile_number,
-                            "email_verified": bool(db_user.email_verified),
-                            "phone_verified": bool(db_user.phone_verified),
+                            "email_verified": db_user.email_verified,
+                            "phone_verified": db_user.phone_verified,
                             "password_hash": db_user.password_hash,
                             "password_salt": db_user.password_salt,
                             "preferred_language": db_user.preferred_language,
@@ -1041,8 +1125,8 @@ class AuthService:
                         name=u.name,
                         email=u.email,
                         mobile_number=u.mobile_number,
-                        email_verified=bool(u.email_verified),
-                        phone_verified=bool(u.phone_verified),
+                        email_verified=u.email_verified,
+                        phone_verified=u.phone_verified,
                         preferred_language=u.preferred_language,
                         role=UserRole(u.role),
                         operational_region=u.government_profile.jurisdiction_region if u.government_profile else None,
@@ -1114,8 +1198,8 @@ class AuthService:
                     name=db_user.name,
                     email=db_user.email,
                     mobile_number=db_user.mobile_number,
-                    email_verified=bool(db_user.email_verified),
-                    phone_verified=bool(db_user.phone_verified),
+                    email_verified=db_user.email_verified,
+                    phone_verified=db_user.phone_verified,
                     preferred_language=db_user.preferred_language,
                     role=UserRole(db_user.role),
                     operational_region=db_user.government_profile.jurisdiction_region if db_user.government_profile else None,

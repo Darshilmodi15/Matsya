@@ -9,7 +9,8 @@ from tests.auth_helpers import register_and_verify
 
 
 def _make_role_headers(client: TestClient, role: UserRole, email: str) -> dict:
-    _body, token = register_and_verify(client, email=email, name=f"Test {role.value}", role=role)
+    clean_role = role.value.replace("_", " ").title()
+    _body, token = register_and_verify(client, email=email, name=f"Test {clean_role}", role=role)
     return {"Authorization": f"Bearer {token}"}
 
 

@@ -215,8 +215,40 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE users ADD COLUMN email_verified_at DATETIME"))
             if "phone_verified" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT 0"))
+            if "suspicion_flags_json" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN suspicion_flags_json TEXT"))
+            if "signup_ip_hash" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN signup_ip_hash VARCHAR(64)"))
+            if "signup_country" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN signup_country VARCHAR(8)"))
+            if "suspended_at" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN suspended_at DATETIME"))
+            if "suspended_reason" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN suspended_reason VARCHAR(255)"))
     except Exception as exc:
         logger.warning("Column verification note on users: %s", type(exc).__name__)
+    try:
+        fl_cols = {col["name"] for col in inspect(engine).get_columns("failed_login_events")}
+        with engine.begin() as conn:
+            if "attempt_count" not in fl_cols:
+                conn.execute(text("ALTER TABLE failed_login_events ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1"))
+            if "bucket_minute" not in fl_cols:
+                conn.execute(text("ALTER TABLE failed_login_events ADD COLUMN bucket_minute VARCHAR(16)"))
+            if "updated_at" not in fl_cols:
+                conn.execute(text("ALTER TABLE failed_login_events ADD COLUMN updated_at DATETIME"))
+    except Exception as exc:
+        logger.warning("Column verification note on failed_login_events: %s", type(exc).__name__)
+    try:
+        ds_cols = {col["name"] for col in inspect(engine).get_columns("device_sessions")}
+        with engine.begin() as conn:
+            if "refresh_token_hash" not in ds_cols:
+                conn.execute(text("ALTER TABLE device_sessions ADD COLUMN refresh_token_hash VARCHAR(64)"))
+            if "refresh_rotated_at" not in ds_cols:
+                conn.execute(text("ALTER TABLE device_sessions ADD COLUMN refresh_rotated_at DATETIME"))
+            if "refresh_expires_at" not in ds_cols:
+                conn.execute(text("ALTER TABLE device_sessions ADD COLUMN refresh_expires_at DATETIME"))
+    except Exception as exc:
+        logger.warning("Column verification note on device_sessions: %s", type(exc).__name__)
     try:
         sos_cols = {col["name"] for col in inspect(engine).get_columns("sos_requests")}
         with engine.begin() as conn:

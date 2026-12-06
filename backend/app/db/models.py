@@ -56,6 +56,11 @@ class User(Base):
     phone_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     location_permission_status: Mapped[str] = mapped_column(String(20), default="prompt", nullable=False)
     location_sharing_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    suspicion_flags_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    signup_ip_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    signup_country: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    suspended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    suspended_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False)
     last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -448,6 +453,9 @@ class DeviceSession(Base):
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_token_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    refresh_rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MarineSnapshotRecord(Base):
@@ -598,10 +606,14 @@ class FailedLoginEvent(Base):
     identifier_masked: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    bucket_minute: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now(), nullable=False, index=True)
 
     __table_args__ = (
         Index("ix_failed_login_created_reason", "created_at", "reason_code"),
+        Index("ix_failed_login_rate_bucket", "reason_code", "endpoint", "ip_address", "bucket_minute"),
     )
 
 

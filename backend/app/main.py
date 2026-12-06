@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import threading
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 
 # Load backend/.env explicitly
@@ -110,6 +110,7 @@ async def lifespan(app: FastAPI):
     from app.services.founder_email import continuous_founder_email_loop
     from app.services.notifications.outbox import continuous_outbox_worker_loop
     from app.services.health_monitor import continuous_synthetic_login_loop
+    from app.services.auth.ip_retention import continuous_security_retention_loop
     logger = logging.getLogger("orca_lifespan")
     db_ready_event = threading.Event()
 
@@ -154,15 +155,19 @@ async def lifespan(app: FastAPI):
     synthetic_monitor_task = asyncio.create_task(
         continuous_synthetic_login_loop(ready_event=db_ready_event)
     )
+    retention_task = asyncio.create_task(
+        continuous_security_retention_loop(db_ready_event=db_ready_event)
+    )
     
     yield
 
     # Clean shutdown of background tasks
+    retention_task.cancel()
     synthetic_monitor_task.cancel()
     outbox_worker_task.cancel()
     founder_email_task.cancel()
     ingestion_task.cancel()
-    for task in (synthetic_monitor_task, outbox_worker_task, founder_email_task, ingestion_task):
+    for task in (retention_task, synthetic_monitor_task, outbox_worker_task, founder_email_task, ingestion_task):
         try:
             await task
         except asyncio.CancelledError:
@@ -600,6 +605,25 @@ class TranslateRequest(BaseModel):
 
 class DetectLanguageRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=8000, description="Text to identify language for")
+
+
+_SECURITY_TXT_BODY = (
+    "# Matsya (powered by ORCA) — Responsible Security Disclosure\n"
+    "# Please report vulnerabilities privately. Matsya does not offer a monetary bug bounty.\n"
+    "Contact: mailto:security@matsya.app\n"
+    "Expires: 2027-12-07T00:00:00.000Z\n"
+    "Preferred-Languages: en\n"
+    "Canonical: https://matsya.app/.well-known/security.txt\n"
+    "Policy: https://github.com/Darshilmodi15/Matsya/blob/main/SECURITY.md\n"
+)
+
+
+@app.get("/.well-known/security.txt")
+def well_known_security_txt():
+    """RFC 9116 security.txt disclosure endpoint on the API origin (K8)."""
+    from fastapi.responses import PlainTextResponse
+
+    return PlainTextResponse(content=_SECURITY_TXT_BODY, media_type="text/plain; charset=utf-8")
 
 
 @app.api_route("/", methods=["GET", "HEAD"])
@@ -1393,12 +1417,12 @@ def handle_chat(
     request_record = db.get(ChatRequestRecord, record_id) if record_id else None
     session_id: Optional[str] = request.session_id
     if request_record and not session_id:
-        session_id = str(request_record.conversation_id)
+        session_id = request_record.conversation_id
 
     if not session_id:
         conversation = chat_storage_service.create(db, user.id, request.message[:80])
         db.commit()
-        session_id = str(conversation.id)
+        session_id = conversation.id
 
     request.session_id = session_id
 
@@ -1417,8 +1441,8 @@ def handle_chat(
         if request_record.payload_hash != payload_hash:
             raise HTTPException(status_code=409, detail="CHAT_REQUEST_ID_REUSED")
         if request_record.status == "completed" and request_record.response_json is not None:
-            return ChatResponse.model_validate_json(str(request_record.response_json))
-        previous_claim = cast(datetime, request_record.updated_at)
+            return ChatResponse.model_validate_json(request_record.response_json)
+        previous_claim = request_record.updated_at
         if request_record.status == "processing" and _as_utc(previous_claim) > claim_time - timedelta(minutes=10):
             raise HTTPException(status_code=409, detail="CHAT_REQUEST_IN_PROGRESS")
         # Expired worker leases and failed attempts reuse the persisted user turn.
@@ -1522,7 +1546,7 @@ def handle_chat(
         "switch_location": response.switch_location,
     })
     conversation = chat_storage_service._owned(db, user.id, session_id)
-    if conversation and str(conversation.title) == "New conversation":
+    if conversation and conversation.title == "New conversation":
         setattr(conversation, "title", request.message[:80])
     db.commit()
     return response

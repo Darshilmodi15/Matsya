@@ -13,11 +13,13 @@ import threading
 from typing import Any, Optional
 import uuid
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.brand import APP_NAME
 from app.db.models import FailedLoginEvent
 from app.db.session import get_db_context
+from app.services.auth.ip_retention import truncate_ip_address
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ def record_failed_login(
     clean_endpoint = (endpoint or "login").strip()[:32]
     clean_reason = (reason_code or "LOGIN_FAILED").strip().upper()[:64]
     masked = mask_identifier(identifier)
-    clean_ip = (ip_address or "").strip()[:64] or None
+    clean_ip = truncate_ip_address(ip_address)
     clean_ua = (user_agent or "").strip()[:255] or None
 
     logger.warning(
@@ -90,20 +92,61 @@ def record_failed_login(
     )
 
     event_id = str(uuid.uuid4())
+    bucket_minute = now.strftime("%Y%m%d%H%M")
     try:
         with get_db_context() as db:
-            db.add(
-                FailedLoginEvent(
-                    id=event_id,
-                    endpoint=clean_endpoint,
-                    reason_code=clean_reason,
-                    identifier_masked=masked,
-                    ip_address=clean_ip,
-                    user_agent=clean_ua,
-                    created_at=now,
+            # K3: Aggregate RATE_LIMITED hits into 1 row per IP per minute with an attempt_count
+            # so a scripted 2-second login loop cannot flood the database.
+            if clean_reason == "RATE_LIMITED":
+                existing = (
+                    db.query(FailedLoginEvent)
+                    .filter(
+                        FailedLoginEvent.reason_code == "RATE_LIMITED",
+                        FailedLoginEvent.endpoint == clean_endpoint,
+                        FailedLoginEvent.ip_address == clean_ip,
+                        FailedLoginEvent.bucket_minute == bucket_minute,
+                    )
+                    .first()
                 )
-            )
-            db.flush()
+                if existing is not None:
+                    existing.attempt_count = (existing.attempt_count or 1) + 1
+                    existing.updated_at = now
+                    if not existing.identifier_masked and masked:
+                        existing.identifier_masked = masked
+                    db.flush()
+                    event_id = existing.id
+                else:
+                    db.add(
+                        FailedLoginEvent(
+                            id=event_id,
+                            endpoint=clean_endpoint,
+                            reason_code=clean_reason,
+                            identifier_masked=masked,
+                            ip_address=clean_ip,
+                            user_agent=clean_ua,
+                            attempt_count=1,
+                            bucket_minute=bucket_minute,
+                            updated_at=now,
+                            created_at=now,
+                        )
+                    )
+                    db.flush()
+            else:
+                db.add(
+                    FailedLoginEvent(
+                        id=event_id,
+                        endpoint=clean_endpoint,
+                        reason_code=clean_reason,
+                        identifier_masked=masked,
+                        ip_address=clean_ip,
+                        user_agent=clean_ua,
+                        attempt_count=1,
+                        bucket_minute=bucket_minute,
+                        updated_at=now,
+                        created_at=now,
+                    )
+                )
+                db.flush()
 
             threshold = _env_int("FAILED_LOGIN_SPIKE_THRESHOLD", DEFAULT_SPIKE_THRESHOLD, minimum=2)
             window_mins = _env_int("FAILED_LOGIN_SPIKE_WINDOW_MINUTES", DEFAULT_SPIKE_WINDOW_MINUTES, minimum=1)
@@ -117,7 +160,8 @@ def record_failed_login(
                 .limit(200)
                 .all()
             )
-            if len(recent_rows) >= threshold:
+            recent_total = sum((r.attempt_count or 1) for r in recent_rows)
+            if recent_total >= threshold:
                 should_alert = False
                 with _spike_lock:
                     if _last_spike_alert_at is None or (now - _last_spike_alert_at) >= timedelta(minutes=cooldown_mins):
@@ -126,7 +170,7 @@ def record_failed_login(
                 if should_alert:
                     _enqueue_failed_login_spike_alert(
                         db,
-                        count=len(recent_rows),
+                        count=recent_total,
                         window_mins=window_mins,
                         rows=recent_rows,
                         triggered_at=now,
@@ -154,12 +198,23 @@ def _enqueue_failed_login_spike_alert(
         os.getenv("ADMIN_ALERT_FROM", "").strip()
         or f"{APP_NAME} Alerts <alerts@matsya.app>"
     )
-    reason_counts = Counter(r.reason_code for r in rows)
-    endpoint_counts = Counter(r.endpoint for r in rows)
-    reason_lines = "\n".join(f"  - {code}: {cnt}" for code, cnt in reason_counts.most_common(6))
-    endpoint_lines = "\n".join(f"  - {ep}: {cnt}" for ep, cnt in endpoint_counts.most_common(4))
-
+    reason_counts: Counter[str] = Counter()
+    endpoint_counts: Counter[str] = Counter()
+    for r in rows:
+        weight = r.attempt_count or 1
+        reason_counts[r.reason_code] += weight
+        endpoint_counts[r.endpoint] += weight
+    from app.core.email_safety import defang_user_text
     from app.services.notifications.outbox import EmailCategory, enqueue_email
+
+    reason_lines = "\n".join(
+        f"  - {defang_user_text(code, single_line=True)}: {cnt}"
+        for code, cnt in reason_counts.most_common(6)
+    )
+    endpoint_lines = "\n".join(
+        f"  - {defang_user_text(ep, single_line=True)}: {cnt}"
+        for ep, cnt in endpoint_counts.most_common(4)
+    )
 
     bucket = triggered_at.strftime("%Y%m%d%H%M")
     enqueue_email(
@@ -176,6 +231,7 @@ def _enqueue_failed_login_spike_alert(
             f"By endpoint:\n{endpoint_lines}\n\n"
             f"Review recent failures in the Admin Portal (/admin). No passwords are ever recorded."
         ),
+        html_body=None,  # K2: Strictly plain text only for alert emails
         idempotency_key=f"admin:failed_login_spike:{bucket}",
         priority=5,
         bypass_rate_limit=True,
@@ -195,24 +251,31 @@ def get_failed_login_summary(
     cutoff_window = now - timedelta(hours=max(1, window_hours))
     cutoff_1h = now - timedelta(hours=1)
 
-    count_window = (
-        db.query(FailedLoginEvent)
+    count_window = int(
+        db.query(func.coalesce(func.sum(FailedLoginEvent.attempt_count), 0))
         .filter(FailedLoginEvent.created_at >= cutoff_window)
-        .count()
+        .scalar()
+        or 0
     )
-    count_1h = (
-        db.query(FailedLoginEvent)
+    count_1h = int(
+        db.query(func.coalesce(func.sum(FailedLoginEvent.attempt_count), 0))
         .filter(FailedLoginEvent.created_at >= cutoff_1h)
-        .count()
+        .scalar()
+        or 0
     )
-    total = db.query(FailedLoginEvent).count()
+    total = int(
+        db.query(func.coalesce(func.sum(FailedLoginEvent.attempt_count), 0)).scalar() or 0
+    )
 
     rows_window = (
-        db.query(FailedLoginEvent.reason_code)
+        db.query(FailedLoginEvent.reason_code, FailedLoginEvent.attempt_count)
         .filter(FailedLoginEvent.created_at >= cutoff_window)
         .all()
     )
-    reason_counts = dict(Counter(r[0] for r in rows_window))
+    reason_counter: Counter[str] = Counter()
+    for code, cnt in rows_window:
+        reason_counter[code] += cnt or 1
+    reason_counts = dict(reason_counter)
 
     recent_rows = (
         db.query(FailedLoginEvent)
@@ -227,7 +290,9 @@ def get_failed_login_summary(
             "reason_code": r.reason_code,
             "identifier_masked": r.identifier_masked,
             "ip_address": r.ip_address,
+            "attempt_count": r.attempt_count or 1,
             "created_at": r.created_at.isoformat() if r.created_at else None,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
         }
         for r in recent_rows
     ]

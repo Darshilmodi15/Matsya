@@ -5,7 +5,7 @@ import type { LocationInfo, OrcaUser, VesselClass } from "./types";
 
 const SESSION_TOKEN_KEY = "orca.auth.session";
 const VESSEL_CLASS_KEY = "orca.vessel_class";
-type Credentials = { contact: string; password: string; remember: boolean };
+type Credentials = { contact: string; password: string; remember: boolean; turnstileToken?: string | null };
 type Registration = {
   name: string;
   email: string;
@@ -13,6 +13,7 @@ type Registration = {
   password: string;
   remember: boolean;
   preferredLanguage?: string;
+  turnstileToken?: string | null;
 };
 export type RegisterOutcome =
   | { verificationRequired: true; email: string; resendCooldownSeconds: number; message: string }
@@ -210,15 +211,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(next);
     return next;
   }, []);
-  const signIn = useCallback(async ({ contact, password, remember }: Credentials) => establish(await loginUser(contact, password), remember), [establish]);
+  const signIn = useCallback(async ({ contact, password, remember, turnstileToken }: Credentials) => establish(await loginUser(contact, password, turnstileToken), remember), [establish]);
   const signInGoogle = useCallback(async (credential: string, remember: boolean, language = "en") => establish(await loginGoogle(credential, language), remember), [establish]);
-  const register = useCallback(async ({ email, mobileNumber, password, remember, name, preferredLanguage }: Registration): Promise<RegisterOutcome> => {
+  const register = useCallback(async ({ email, mobileNumber, password, remember, name, preferredLanguage, turnstileToken }: Registration): Promise<RegisterOutcome> => {
     const result = await registerUser({
       name,
       email,
       mobile_number: mobileNumber,
       password,
       preferred_language: preferredLanguage || "en",
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
     });
     if (result?.verification_required || !result?.access_token) {
       return {

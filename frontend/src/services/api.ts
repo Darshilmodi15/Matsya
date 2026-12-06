@@ -434,6 +434,7 @@ export async function registerUser(payload: {
   password?: string;
   preferred_language?: string;
   role?: string;
+  turnstile_token?: string | null;
 }) {
   const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: 'POST',
@@ -454,6 +455,7 @@ export async function registerUser(payload: {
 export async function verifyEmailOtp(email: string, code: string) {
   const response = await fetch(`${API_BASE_URL}/api/auth/verify-email`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(30000),
     body: JSON.stringify({ email, code }),
@@ -493,12 +495,19 @@ export async function resendVerificationOtp(email: string) {
   return await response.json();
 }
 
-export async function loginUser(email_or_phone: string, password: string) {
+export async function loginUser(
+  email_or_phone: string,
+  password: string,
+  turnstile_token?: string | null,
+) {
+  const payload: Record<string, unknown> = { email_or_phone, password };
+  if (turnstile_token) payload.turnstile_token = turnstile_token;
   const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({ email_or_phone, password }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
@@ -526,6 +535,7 @@ export async function loginUser(email_or_phone: string, password: string) {
 export async function loginGoogle(googleToken: string, preferredLanguage = 'en') {
   const response = await fetch(`${API_BASE_URL}/api/auth/google`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(60000),
     body: JSON.stringify({ google_token: googleToken, preferred_language: preferredLanguage }),
@@ -1204,9 +1214,24 @@ export async function updateSOSDetails(id: string, notes: string) {
 
 export async function logoutSession(token: string) {
   const response = await fetch(`${API_BASE_URL}/api/auth/logout`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000),
+    method: 'POST',
+    credentials: 'include',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10000),
   });
   if (!response.ok && response.status !== 401) throw new Error('Session revocation failed');
+}
+
+export async function refreshAuthSession() {
+  const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error('Session refresh failed'), { status: response.status });
+  }
+  return response.json();
 }
 
 
@@ -1239,7 +1264,10 @@ export async function revokeSessionById(sessionId: string): Promise<void> {
 }
 
 export async function revokeAllSessions(): Promise<void> {
-  const response = await apiFetch('/api/auth/sessions', { method: 'DELETE' });
+  const response = await apiFetch('/api/auth/logout-all', {
+    method: 'POST',
+    credentials: 'include',
+  });
   if (!response.ok) throw new Error(`Failed to revoke all sessions (${response.status})`);
 }
 

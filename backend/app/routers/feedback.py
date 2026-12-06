@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.brand import get_support_email
+from app.core.input_validation import FEEDBACK_CONTACT_MAX_LENGTH, validate_feedback_contact
 from app.db.models import UserFeedback, generate_uuid
 from app.db.session import get_db
 from app.models.user_models import UserProfile, UserRole
@@ -27,7 +28,11 @@ _SIMPLE_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 class FeedbackCreateRequest(BaseModel):
     rating: int = Field(..., ge=1, le=5, description="Satisfaction rating from 1 to 5")
     message: str = Field(..., min_length=3, max_length=2000, description="User feedback message")
-    contact: Optional[str] = Field(default=None, max_length=255, description="Optional email or phone for follow-up")
+    contact: Optional[str] = Field(
+        default=None,
+        max_length=FEEDBACK_CONTACT_MAX_LENGTH,
+        description="Optional email or phone for follow-up",
+    )
     page_path: Optional[str] = Field(default=None, max_length=255)
     language: Optional[str] = Field(default=None, max_length=16)
 
@@ -39,7 +44,12 @@ class FeedbackCreateRequest(BaseModel):
             raise ValueError("Please enter at least 3 characters of feedback.")
         return cleaned
 
-    @field_validator("contact", "page_path", "language")
+    @field_validator("contact", mode="before")
+    @classmethod
+    def _validate_contact(cls, value: Optional[str]) -> Optional[str]:
+        return validate_feedback_contact(value)
+
+    @field_validator("page_path", "language")
     @classmethod
     def _strip_optional(cls, value: Optional[str]) -> Optional[str]:
         if value is None:

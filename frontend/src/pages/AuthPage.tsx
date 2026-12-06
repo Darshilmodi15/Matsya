@@ -23,6 +23,8 @@ import { LanguageMenu } from "@/components/orca/LanguageMenu";
 import { ThemeToggle } from "@/components/orca/ThemeToggle";
 import { AppearanceMenu } from "@/components/orca/AppearanceMenu";
 import { ServiceStatusBanner } from "@/components/orca/ServiceStatusBanner";
+import { TurnstileWidget } from "@/components/orca/TurnstileWidget";
+import { getTurnstileSiteKey } from "@/lib/orca/turnstile";
 import { statusBannerCopy } from "@/lib/orca/status-banner-copy";
 import "@/components/orca/public-pages.css";
 import { SEO } from "@/components/SEO";
@@ -39,6 +41,7 @@ import {
   PHONE_CONSENT_TEXT,
   PHONE_VALIDATION_MESSAGE,
 } from "@/lib/orca/phone";
+import { NAME_MAX_LENGTH, validateDisplayName } from "@/lib/orca/input-validation";
 
 interface FieldErrors {
   name?: string;
@@ -91,6 +94,9 @@ export default function AuthPage() {
   const [submitStage, setSubmitStage] = useState<"initial" | "waking" | "starting">("initial");
   const [remember, setRemember] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const turnstileConfigured = Boolean(getTurnstileSiteKey());
 
   // Pre-warm the backend while the user types credentials so cold-start latency is hidden.
   useEffect(() => {
@@ -156,6 +162,9 @@ export default function AuthPage() {
     if (mode === "register") {
       if (!form.name.trim()) {
         errors.name = "Please enter your full name or vessel master name.";
+      } else {
+        const nameErr = validateDisplayName(form.name);
+        if (nameErr) errors.name = nameErr;
       }
       if (!email) {
         errors.email = "Email address is required.";
@@ -221,6 +230,11 @@ export default function AuthPage() {
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+      // Turnstile tokens are single-use: always reset after every submission attempt
+      if (turnstileConfigured) {
+        setTurnstileToken(null);
+        setTurnstileResetNonce((n) => n + 1);
+      }
     }
   }
 
@@ -230,6 +244,10 @@ export default function AuthPage() {
     clearErrors();
 
     if (!validate()) return;
+    if (turnstileConfigured && !turnstileToken) {
+      setLoginError("Please complete the security verification check before continuing.");
+      return;
+    }
     submittingRef.current = true;
     setSubmitStage("initial");
     setIsSubmitting(true);
@@ -244,6 +262,7 @@ export default function AuthPage() {
           name: form.name.trim() || "Marine Fisher",
           preferredLanguage: lang || "en",
           remember,
+          turnstileToken,
         });
         if (outcome && typeof outcome === "object" && "verificationRequired" in outcome && outcome.verificationRequired) {
           setPendingEmail(outcome.email);
@@ -260,6 +279,7 @@ export default function AuthPage() {
           contact: signInIdentifier,
           password: form.password,
           remember,
+          turnstileToken,
         });
       }
       trackEvent("user_auth_success", {
@@ -301,6 +321,11 @@ export default function AuthPage() {
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+      // Turnstile tokens are single-use: always reset after every submission attempt
+      if (turnstileConfigured) {
+        setTurnstileToken(null);
+        setTurnstileResetNonce((n) => n + 1);
+      }
     }
   }
 
@@ -327,6 +352,11 @@ export default function AuthPage() {
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+      // Turnstile tokens are single-use: always reset after every submission attempt
+      if (turnstileConfigured) {
+        setTurnstileToken(null);
+        setTurnstileResetNonce((n) => n + 1);
+      }
     }
   }
 
@@ -414,6 +444,11 @@ export default function AuthPage() {
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+      // Turnstile tokens are single-use: always reset after every submission attempt
+      if (turnstileConfigured) {
+        setTurnstileToken(null);
+        setTurnstileResetNonce((n) => n + 1);
+      }
     }
   }
 
@@ -746,6 +781,7 @@ export default function AuthPage() {
                     value={form.name}
                     onChange={set("name")}
                     autoComplete="name"
+                    maxLength={NAME_MAX_LENGTH}
                     placeholder="e.g. Master Captain Ramesh Kumar"
                     aria-invalid={!!fieldErrors.name}
                     className={`flex h-11 w-full rounded-lg border bg-background px-3.5 pl-10 text-sm outline-none transition-colors ${
@@ -948,6 +984,12 @@ export default function AuthPage() {
                 </div>
               </div>
             )}
+
+            <TurnstileWidget
+              action={mode === "register" ? "signup" : "login"}
+              onToken={setTurnstileToken}
+              resetNonce={turnstileResetNonce}
+            />
 
             {/* Email/Mobile login error — shown near the form fields, above Remember me */}
             {loginError && (

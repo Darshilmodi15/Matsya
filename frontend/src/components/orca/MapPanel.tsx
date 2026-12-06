@@ -25,6 +25,7 @@ import {
 import { askAssistantLabel } from "@/lib/brand";
 import { mapPanelCopy, safetyCopy } from "@/lib/orca/ui-copy";
 import { useI18n } from "@/lib/orca/i18n";
+import { isSafeExternalUrl } from "@/lib/orca/input-validation";
 import type { Coords } from "@/lib/orca/geo";
 import { mapCopy } from "@/lib/orca/map-copy";
 import { compassLabel } from "@/lib/orca/map-data";
@@ -876,13 +877,17 @@ export function MapPanel({
                             </p>
                             {earth.data.datasets.map((dataset) => (
                               <p key={dataset.dataset_id}>
-                                <a
-                                  href={dataset.source_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {dataset.organization}
-                                </a>
+                                {isSafeExternalUrl(dataset.source_url) ? (
+                                  <a
+                                    href={dataset.source_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    {dataset.organization}
+                                  </a>
+                                ) : (
+                                  <span>{dataset.organization}</span>
+                                )}
                                 <br />
                                 {dataset.spatial_resolution} ·{" "}
                                 {dataset.temporal_resolution}

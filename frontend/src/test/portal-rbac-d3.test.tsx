@@ -40,6 +40,11 @@ vi.mock("@/services/portal-api", () => ({
   fetchSystemHealth: mocks.fetchSystemHealth,
   fetchAdminUsers: mocks.fetchAdminUsers,
   updateUserRole: mocks.updateUserRole,
+  fetchAdminAuditLogs: vi.fn().mockResolvedValue([]),
+  fetchAdminUserActivity: vi.fn(),
+  suspendAdminUser: vi.fn(),
+  unsuspendAdminUser: vi.fn(),
+  forceLogoutAdminUser: vi.fn(),
 }));
 
 import OperationsPage from "@/pages/OperationsPage";
