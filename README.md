@@ -1,9 +1,32 @@
 # Matsya *(powered by ORCA)*
 
-Source-backed coastal safety, sea-condition intelligence, and multilingual marine decision support for India's coastal communities.
+*Source-backed coastal safety, sea-condition intelligence, and multilingual marine decision support for India's coastal communities.*
 
-- **Live App:** https://matsya.app
-- **API Status:** https://api.matsya.app/health
+> ### Want to see Matsya running live end-to-end before reading the README?
+>
+> Watch the full **6:40 live production walkthrough** covering all **3 role-based dashboards** (Fisherman, Coast Guard Officer, Super Admin), live **INCOIS + Open-Meteo** marine telemetry, **Sagar Mitra** multilingual AI copilot (**11 Indian languages**), a live **Emergency SOS → Gmail alert → Officer Responding → Admin Resolved** lifecycle, and **24/7 external uptime monitoring**:
+>
+> **[→ Open the Live App](https://matsya.app)** &nbsp;·&nbsp; **[▶ Watch the 6:40 Demo Video](https://youtu.be/l-OhajjYT9A)** &nbsp;·&nbsp; **[Live Status Page →](https://status.matsya.app)** &nbsp;·&nbsp; **[API Health](https://api.matsya.app/health)**
+
+[![Watch the Matsya 6:40 Live Production Demo Video](docs/images/demo-thumbnail.jpg)](https://youtu.be/l-OhajjYT9A)
+
+<details>
+<summary><strong>Demo Video Chapters (6:40)</strong> — click any timestamp to jump straight in</summary>
+
+- [`0:00`](https://youtu.be/l-OhajjYT9A?t=0) — Introduction & Why We Built Matsya (`matsya.app`)
+- [`0:29`](https://youtu.be/l-OhajjYT9A?t=29) — Secure Authentication, Email OTP Flow & Verified Fisherman Sign-In
+- [`0:54`](https://youtu.be/l-OhajjYT9A?t=54) — **Dashboard 1:** Fisherman Marine Command (Safety Verdict, INCOIS Conditions, Lunar Tide, Trip & Fuel ROI, Offline Trip Pack)
+- [`1:43`](https://youtu.be/l-OhajjYT9A?t=103) — Interactive Coastal Map, EEZ / Maritime Boundaries & Range Rings
+- [`2:07`](https://youtu.be/l-OhajjYT9A?t=127) — Live AI Copilot (**Sagar Mitra**), Grounded Snapshot Evidence & Live Hindi / Gujarati (`નાખુદા`) Switching
+- [`3:01`](https://youtu.be/l-OhajjYT9A?t=181) — Official Coastal Alerts, `112` / `1554` Direct Dial & Live Emergency SOS Broadcast (`SOS-4202037A`)
+- [`3:54`](https://youtu.be/l-OhajjYT9A?t=234) — Live Gmail Alert Email (Plain-Text, `(user-supplied)` Labeled & Link-Defanged)
+- [`4:24`](https://youtu.be/l-OhajjYT9A?t=264) — **Dashboard 2:** Coast Guard & Fisheries Officer Portal (`Mark Responding` + Advisory Publisher)
+- [`5:01`](https://youtu.be/l-OhajjYT9A?t=301) — **Dashboard 3:** Super Admin Command (`Mark Resolved`, Role Governance, Failed Logins & 13-Subsystem Health)
+- [`6:01`](https://youtu.be/l-OhajjYT9A?t=361) — External 24/7 Uptime Monitoring (`status.matsya.app` · `6/6 Operational`) & Closing
+
+</details>
+
+*Still want to read the README? No problem — go ahead.*
 - **Contact & Support:** [support@matsya.app](mailto:support@matsya.app)
 
 ---
