@@ -3,6 +3,17 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "www\\.matsya\\.app"
+        }
+      ],
+      "destination": "https://matsya.app/",
+      "permanent": true
+    },
+    {
       "source": "/:path*",
       "has": [
         {

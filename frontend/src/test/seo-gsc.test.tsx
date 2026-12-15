@@ -63,12 +63,22 @@ describe("GSC SEO, canonicals, redirects, noindex, and sitemap verification", ()
 
       expect(config.trailingSlash, `${relConfigPath}: trailingSlash`).toBe(false);
 
+      const wwwRootRedirect = config.redirects?.find(
+        (r) =>
+          r.source === "/" &&
+          r.has?.some((h) => h.type === "host" && h.value.includes("www")) &&
+          r.destination === "https://matsya.app/",
+      );
+      expect(wwwRootRedirect, `${relConfigPath}: www root redirect`).toBeDefined();
+      expect(wwwRootRedirect?.permanent).toBe(true);
+
       const wwwRedirect = config.redirects?.find(
         (r) =>
+          r.source === "/:path*" &&
           r.has?.some((h) => h.type === "host" && h.value.includes("www")) &&
           r.destination === "https://matsya.app/:path*",
       );
-      expect(wwwRedirect, `${relConfigPath}: www redirect`).toBeDefined();
+      expect(wwwRedirect, `${relConfigPath}: www subpath redirect`).toBeDefined();
       expect(wwwRedirect?.permanent).toBe(true);
 
       const noindexSources = new Set(
