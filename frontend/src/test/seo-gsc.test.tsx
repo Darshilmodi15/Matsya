@@ -43,81 +43,87 @@ describe("GSC SEO, canonicals, redirects, noindex, and sitemap verification", ()
     expect(getCanonicalBaseUrl()).toBe("https://matsya.app");
   });
 
-  it("enforces www -> apex permanent redirect, trailingSlash: false, X-Robots-Tag headers, and per-route rewrites in vercel.json", () => {
-    const raw = fs.readFileSync(path.join(REPO_ROOT, "vercel.json"), "utf8");
-    const config = JSON.parse(raw) as {
-      trailingSlash?: boolean;
-      redirects?: Array<{
-        source: string;
-        has?: Array<{ type: string; value: string }>;
-        destination: string;
-        permanent?: boolean;
-      }>;
-      headers?: Array<{
-        source: string;
-        headers: Array<{ key: string; value: string }>;
-      }>;
-      rewrites?: Array<{ source: string; destination: string }>;
-    };
+  it("enforces www -> apex permanent redirect, trailingSlash: false, X-Robots-Tag headers, and per-route rewrites in both vercel.json files", () => {
+    for (const relConfigPath of ["vercel.json", "frontend/vercel.json"]) {
+      const raw = fs.readFileSync(path.join(REPO_ROOT, relConfigPath), "utf8");
+      const config = JSON.parse(raw) as {
+        trailingSlash?: boolean;
+        redirects?: Array<{
+          source: string;
+          has?: Array<{ type: string; value: string }>;
+          destination: string;
+          permanent?: boolean;
+        }>;
+        headers?: Array<{
+          source: string;
+          headers: Array<{ key: string; value: string }>;
+        }>;
+        rewrites?: Array<{ source: string; destination: string }>;
+      };
 
-    expect(config.trailingSlash).toBe(false);
+      expect(config.trailingSlash, `${relConfigPath}: trailingSlash`).toBe(false);
 
-    const wwwRedirect = config.redirects?.find(
-      (r) =>
-        r.has?.some((h) => h.type === "host" && h.value.includes("www")) &&
-        r.destination === "https://matsya.app/:path*",
-    );
-    expect(wwwRedirect).toBeDefined();
-    expect(wwwRedirect?.permanent).toBe(true);
-
-    const noindexSources = new Set(
-      (config.headers ?? [])
-        .filter((h) =>
-          h.headers.some(
-            (hdr) =>
-              hdr.key.toLowerCase() === "x-robots-tag" &&
-              hdr.value.toLowerCase() === "noindex, nofollow",
-          ),
-        )
-        .map((h) => h.source),
-    );
-
-    for (const privatePath of [
-      "/auth",
-      "/login",
-      "/dashboard",
-      "/map",
-      "/alerts",
-      "/assistant",
-      "/services",
-      "/emergency",
-      "/location",
-      "/settings",
-      "/officer",
-      "/admin",
-      "/operations",
-      "/thank-you",
-      "/app-shell.html",
-    ]) {
-      expect(noindexSources.has(privatePath), `Missing X-Robots-Tag on ${privatePath}`).toBe(true);
-    }
-
-    for (const publicPath of ["/", "/index.html", "/faq", "/privacy", "/terms", "/seo/(.*)"]) {
-      expect(noindexSources.has(publicPath), `Unexpected noindex header on ${publicPath}`).toBe(
-        false,
+      const wwwRedirect = config.redirects?.find(
+        (r) =>
+          r.has?.some((h) => h.type === "host" && h.value.includes("www")) &&
+          r.destination === "https://matsya.app/:path*",
       );
-    }
+      expect(wwwRedirect, `${relConfigPath}: www redirect`).toBeDefined();
+      expect(wwwRedirect?.permanent).toBe(true);
 
-    const rewriteMap = new Map(
-      (config.rewrites ?? []).map((r) => [r.source, r.destination]),
-    );
-    expect(rewriteMap.get("/")).toBe("/index.html");
-    expect(rewriteMap.get("/faq")).toBe("/seo/faq.html");
-    expect(rewriteMap.get("/privacy")).toBe("/seo/privacy.html");
-    expect(rewriteMap.get("/terms")).toBe("/seo/terms.html");
-    expect(
-      (config.rewrites ?? []).some((r) => r.destination === "/app-shell.html"),
-    ).toBe(true);
+      const noindexSources = new Set(
+        (config.headers ?? [])
+          .filter((h) =>
+            h.headers.some(
+              (hdr) =>
+                hdr.key.toLowerCase() === "x-robots-tag" &&
+                hdr.value.toLowerCase() === "noindex, nofollow",
+            ),
+          )
+          .map((h) => h.source),
+      );
+
+      for (const privatePath of [
+        "/auth",
+        "/login",
+        "/dashboard",
+        "/map",
+        "/alerts",
+        "/assistant",
+        "/services",
+        "/emergency",
+        "/location",
+        "/settings",
+        "/officer",
+        "/admin",
+        "/operations",
+        "/thank-you",
+        "/app-shell.html",
+      ]) {
+        expect(
+          noindexSources.has(privatePath),
+          `${relConfigPath}: Missing X-Robots-Tag on ${privatePath}`,
+        ).toBe(true);
+      }
+
+      for (const publicPath of ["/", "/index.html", "/faq", "/privacy", "/terms", "/seo/(.*)"]) {
+        expect(
+          noindexSources.has(publicPath),
+          `${relConfigPath}: Unexpected noindex header on ${publicPath}`,
+        ).toBe(false);
+      }
+
+      const rewriteMap = new Map(
+        (config.rewrites ?? []).map((r) => [r.source, r.destination]),
+      );
+      expect(rewriteMap.get("/")).toBe("/index.html");
+      expect(rewriteMap.get("/faq")).toBe("/seo/faq.html");
+      expect(rewriteMap.get("/privacy")).toBe("/seo/privacy.html");
+      expect(rewriteMap.get("/terms")).toBe("/seo/terms.html");
+      expect(
+        (config.rewrites ?? []).some((r) => r.destination === "/app-shell.html"),
+      ).toBe(true);
+    }
   });
 
   it("publishes ONLY the 4 canonical indexable URLs in sitemap.xml", () => {
