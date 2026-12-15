@@ -937,6 +937,7 @@ export default function AssistantPage() {
       <SEO
         title={`${persona.display} | ${APP_NAME}`}
         description={`Ask ${persona.display} on ${APP_NAME} about coastal conditions with source-backed marine snapshots.`}
+        noindex
       />
       <div className="orca-workspace chat-workspace chat-workspace-embedded">
       <a className="sr-only focus:not-sr-only" href="#chat-composer">

@@ -1,13 +1,12 @@
 # Robots.txt for Matsya (powered by ORCA)
+# Auth and private app routes (/auth, /login, /dashboard, /map, /alerts) are
+# intentionally crawlable so search engines can process their noindex, nofollow
+# HTTP headers and meta directives.
 
 User-agent: *
 Allow: /
-Allow: /faq
-Allow: /login
-Allow: /privacy
-Allow: /terms
 
-# Disallow internal API, admin, and operational routes
+# Disallow internal API, admin, and operational endpoints
 Disallow: /api/
 Disallow: /admin/
 Disallow: /officer/

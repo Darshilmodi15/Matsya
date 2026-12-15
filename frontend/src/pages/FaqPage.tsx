@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, ChevronDown, HelpCircle, Mail, PhoneCall } from "lucide-react";
 import { AppearanceMenu } from "@/components/orca/AppearanceMenu";
@@ -7,6 +8,7 @@ import { MatsyaWordmark } from "@/components/orca/Logo";
 import { Footer } from "@/components/Footer";
 import { SEO } from "@/components/SEO";
 import { SUPPORT_EMAIL } from "@/lib/brand";
+import { PUBLIC_ROUTE_META, buildFaqJsonLd } from "@/lib/seo-data";
 import { faqCopy } from "@/lib/orca/faq-copy";
 import { useI18n } from "@/lib/orca/i18n";
 import { useSession } from "@/lib/orca/session";
@@ -31,17 +33,22 @@ function renderFaqAnswer(text: string) {
 }
 
 export default function FaqPage() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const { user } = useSession();
   const copy = faqCopy[lang] ?? faqCopy.en;
   const backTarget = user ? "/dashboard" : "/";
   const backLabel = user ? copy.backToDashboard : copy.backToHome;
+  const faqSeo = PUBLIC_ROUTE_META["/faq"];
+  const faqJsonLd = useMemo(() => buildFaqJsonLd(copy.items), [copy.items]);
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground" lang={lang}>
       <SEO
         title={`${copy.title} | Matsya`}
-        description="Answers to common questions about Matsya, data sources, supported languages, location sharing, and SOS emergency handling."
+        description={faqSeo.description}
+        keywords={faqSeo.keywords}
+        canonical={faqSeo.canonical}
+        jsonLd={faqJsonLd}
       />
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
         <div className="orca-container flex flex-wrap items-center justify-between gap-3 py-3">
@@ -124,6 +131,23 @@ export default function FaqPage() {
             </p>
           </div>
         </section>
+
+        <nav
+          aria-label="Related pages"
+          className="mt-8 flex flex-wrap items-center gap-4 border-t border-border pt-5 text-xs text-muted-foreground"
+        >
+          <Link to="/" className="font-semibold text-secondary hover:underline underline-offset-2">
+            {copy.backToHome}
+          </Link>
+          <span>·</span>
+          <Link to="/privacy" className="font-semibold text-secondary hover:underline underline-offset-2">
+            {t("footer.privacy")}
+          </Link>
+          <span>·</span>
+          <Link to="/terms" className="font-semibold text-secondary hover:underline underline-offset-2">
+            {t("footer.terms")}
+          </Link>
+        </nav>
       </main>
 
       <Footer />

@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { APP_NAME, TAGLINE, getPublicBaseUrl } from "@/lib/brand";
+import { APP_NAME, getCanonicalBaseUrl } from "@/lib/brand";
+import { PUBLIC_ROUTE_META } from "@/lib/seo-data";
 
 export interface SEOProps {
   title?: string;
@@ -10,12 +11,12 @@ export interface SEOProps {
   type?: string;
   canonical?: string;
   noindex?: boolean;
+  jsonLd?: Record<string, unknown> | ReadonlyArray<Record<string, unknown>>;
 }
 
-const DEFAULT_TITLE = `${APP_NAME} — Coastal Safety & Marine Decision Support`;
-const DEFAULT_DESCRIPTION = `${TAGLINE} — coastal safety alerts, sea conditions, Potential Fishing Zone discovery, IMBL geofencing, and multilingual voice assistance across India's coastline.`;
+const DEFAULT_TITLE = PUBLIC_ROUTE_META["/"].title;
+const DEFAULT_DESCRIPTION = PUBLIC_ROUTE_META["/"].description;
 const DEFAULT_IMAGE = "/og-image.png?v=6";
-const BASE_URL = getPublicBaseUrl();
 
 export function SEO({
   title,
@@ -25,10 +26,16 @@ export function SEO({
   type = "website",
   canonical,
   noindex = false,
+  jsonLd,
 }: SEOProps) {
   const location = useLocation();
+  const jsonLdPayload = useMemo(
+    () => (jsonLd ? JSON.stringify(jsonLd) : null),
+    [jsonLd],
+  );
 
   useEffect(() => {
+    const baseUrl = getCanonicalBaseUrl();
     const fullTitle = title
       ? title.includes(APP_NAME)
         ? title
@@ -37,10 +44,10 @@ export function SEO({
     const finalDesc = description || DEFAULT_DESCRIPTION;
     const rawImage = image || DEFAULT_IMAGE;
     const finalImage =
-      rawImage.startsWith("/") && BASE_URL ? `${BASE_URL}${rawImage}` : rawImage;
+      rawImage.startsWith("/") && baseUrl ? `${baseUrl}${rawImage}` : rawImage;
     const normalizedPath =
       location.pathname === "/" ? "/" : location.pathname.replace(/\/+$/, "");
-    const finalCanonical = canonical || `${BASE_URL}${normalizedPath}`;
+    const finalCanonical = canonical || `${baseUrl}${normalizedPath}`;
 
     // Update document title
     document.title = fullTitle;
@@ -58,7 +65,12 @@ export function SEO({
 
     // Standard Meta
     setMeta('meta[name="description"]', "name", "description", finalDesc);
-    setMeta('meta[name="robots"]', "name", "robots", noindex ? "noindex, follow" : "index, follow");
+    setMeta(
+      'meta[name="robots"]',
+      "name",
+      "robots",
+      noindex ? "noindex, nofollow" : "index, follow",
+    );
     if (keywords) {
       setMeta('meta[name="keywords"]', "name", "keywords", keywords);
     }
@@ -66,7 +78,6 @@ export function SEO({
     // Open Graph
     setMeta('meta[property="og:title"]', "property", "og:title", fullTitle);
     setMeta('meta[property="og:description"]', "property", "og:description", finalDesc);
-    setMeta('meta[property="og:url"]', "property", "og:url", finalCanonical);
     setMeta('meta[property="og:type"]', "property", "og:type", type);
     setMeta('meta[property="og:image"]', "property", "og:image", finalImage);
 
@@ -75,10 +86,13 @@ export function SEO({
     setMeta('meta[name="twitter:description"]', "name", "twitter:description", finalDesc);
     setMeta('meta[name="twitter:image"]', "name", "twitter:image", finalImage);
 
-    // Canonical link (omit on noindex/404 pages so crawlers don't see conflicting canonicals)
+    // Canonical link & og:url: omit on noindex/private/404 pages so crawlers never see
+    // conflicting canonicals (e.g. /map redirecting to /login must never declare /login canonical).
     const existingCanonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    const existingOgUrl = document.querySelector('meta[property="og:url"]');
     if (noindex) {
       existingCanonical?.remove();
+      existingOgUrl?.remove();
     } else {
       let linkCanonical = existingCanonical;
       if (!linkCanonical) {
@@ -87,8 +101,26 @@ export function SEO({
         document.head.appendChild(linkCanonical);
       }
       linkCanonical.setAttribute("href", finalCanonical);
+      setMeta('meta[property="og:url"]', "property", "og:url", finalCanonical);
     }
-  }, [title, description, keywords, image, type, canonical, noindex, location.pathname]);
+
+    // Structured data (JSON-LD): emit on indexable pages when supplied, clear on other routes.
+    const existingJsonLd = document.querySelector(
+      'script[type="application/ld+json"][data-matsya-seo="true"]',
+    );
+    if (!noindex && jsonLdPayload) {
+      let scriptEl = existingJsonLd;
+      if (!scriptEl) {
+        scriptEl = document.createElement("script");
+        scriptEl.setAttribute("type", "application/ld+json");
+        scriptEl.setAttribute("data-matsya-seo", "true");
+        document.head.appendChild(scriptEl);
+      }
+      scriptEl.textContent = jsonLdPayload;
+    } else {
+      existingJsonLd?.remove();
+    }
+  }, [title, description, keywords, image, type, canonical, noindex, jsonLdPayload, location.pathname]);
 
   return null;
 }

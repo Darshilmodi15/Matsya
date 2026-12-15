@@ -91,6 +91,7 @@ export default function NotificationPreferencesPage() {
       <SEO
         title={`${copy.pageTitle} | Matsya`}
         description="Manage optional product emails and browser chat notifications while keeping essential security and SOS receipts active."
+        noindex
       />
       <div className="max-w-2xl space-y-5">
         <Link

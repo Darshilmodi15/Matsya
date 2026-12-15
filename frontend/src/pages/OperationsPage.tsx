@@ -388,7 +388,7 @@ export default function OperationsPage() {
   if (effectiveAccessDenied) {
     return (
       <AppShell>
-        <SEO title="Access Denied | Matsya" description="Restricted portal access." />
+        <SEO title="Access Denied | Matsya" description="Restricted portal access." noindex />
         <section role="alert" className="mx-auto max-w-lg rounded-xl border border-rose-500/40 bg-rose-500/5 p-6 space-y-3">
           <h1 className="text-xl font-bold text-foreground">Access denied (403)</h1>
           <p className="text-sm text-muted-foreground">
@@ -410,6 +410,7 @@ export default function OperationsPage() {
       <SEO
         title={`${t(admin ? "ops.system" : "ops.overview")} | ${admin ? "Matsya Admin Portal" : "Matsya Officer Portal"}`}
         description={t(admin ? "ops.health" : "ops.region")}
+        noindex
       />
       <section className="space-y-5">
         <div className="flex flex-wrap justify-between gap-3">

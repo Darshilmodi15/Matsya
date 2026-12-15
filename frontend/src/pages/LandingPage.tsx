@@ -8,7 +8,7 @@ import {
   AudioLines,
   ShieldCheck,
 } from "lucide-react";
-import { APP_NAME, POWERED_BY, getLocalizedAppName } from "@/lib/brand";
+import { POWERED_BY, getLocalizedAppName } from "@/lib/brand";
 import { MatsyaLogo } from "@/components/orca/Logo";
 import { LanguageMenu } from "@/components/orca/LanguageMenu";
 import { ThemeToggle } from "@/components/orca/ThemeToggle";
@@ -18,9 +18,14 @@ import { faqCopy } from "@/lib/orca/faq-copy";
 import { feedbackCopy, openFeedbackModal } from "@/lib/orca/feedback-copy";
 import { landingCopy } from "@/lib/orca/ui-copy";
 import { SEO } from "@/components/SEO";
+import { PUBLIC_ROUTE_META, buildHomeJsonLd } from "@/lib/seo-data";
 import { openCookieSettings } from "@/lib/orca/cookies";
 import { warmUpBackend } from "@/services/api";
 import "@/components/orca/public-pages.css";
+
+const HOME_SEO = PUBLIC_ROUTE_META["/"];
+const HOME_JSON_LD = buildHomeJsonLd();
+
 export default function LandingPage() {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
@@ -34,8 +39,11 @@ export default function LandingPage() {
   return (
     <div className="public-page">
       <SEO
-        title={`${APP_NAME} — A clearer view of the sea`}
-        description="Matsya, powered by ORCA — conversational marine intelligence with source-backed conditions, coastal maps and multilingual voice."
+        title={HOME_SEO.title}
+        description={HOME_SEO.description}
+        keywords={HOME_SEO.keywords}
+        canonical={HOME_SEO.canonical}
+        jsonLd={HOME_JSON_LD}
       />
       <section className="public-hero">
         <img

@@ -463,6 +463,7 @@ export default function AuthPage() {
                 : "Register Vessel & Fisher Profile | Matsya"
             }
             description="Sign in to your Matsya account using your email or mobile number and password."
+            noindex
           />
 
           {/* Back to Home Navigation */}

@@ -26,6 +26,7 @@ export default function AlertsPage() {
         <SEO
           title="Marine Weather Advisories & Cyclone Alerts | Matsya"
           description="Official high swell warnings, cyclone alerts, tsunami advisories, and marine safety bulletins issued by INCOIS and IMD."
+          noindex
         />
         <div className="space-y-4">
           <h1 className="text-xl font-semibold">{t("alerts.title")}</h1>
@@ -55,6 +56,7 @@ export default function AlertsPage() {
       <SEO
         title="Marine Weather Advisories & Cyclone Alerts | Matsya"
         description="Official high swell warnings, cyclone alerts, tsunami advisories, and marine safety bulletins issued by INCOIS and IMD."
+        noindex
       />
       <h1 className="text-xl font-semibold">{t("alerts.title")}</h1>
 

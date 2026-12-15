@@ -236,6 +236,7 @@ export default function SettingsPage() {
       <SEO
         title="Settings & Vessel Preferences | Matsya"
         description="Configure vessel profile, safety notifications, active devices, and privacy controls."
+        noindex
       />
       <h1 className="text-xl font-semibold text-foreground">{t("nav.settings")}</h1>
 

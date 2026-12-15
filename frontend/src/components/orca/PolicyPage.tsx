@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useI18n } from "@/lib/orca/i18n";
@@ -10,6 +11,7 @@ import { MatsyaWordmark } from "./Logo";
 import { Footer } from "../Footer";
 import { SEO } from "../SEO";
 import { SUPPORT_EMAIL } from "@/lib/brand";
+import { PUBLIC_ROUTE_META, buildPolicyWebPageJsonLd } from "@/lib/seo-data";
 
 function renderSupportLinks(text: string) {
   if (!text.includes(SUPPORT_EMAIL)) return text;
@@ -61,12 +63,18 @@ export function PolicyPage({ kind }: { kind: "privacy" | "terms" }) {
   const pageTitle = t(kind === "privacy" ? "footer.privacy" : "footer.terms");
   const otherKind = kind === "privacy" ? "terms" : "privacy";
   const otherLabel = t(otherKind === "privacy" ? "footer.privacy" : "footer.terms");
+  const routeKey = kind === "privacy" ? "/privacy" : "/terms";
+  const seoMeta = PUBLIC_ROUTE_META[routeKey];
+  const jsonLd = useMemo(() => buildPolicyWebPageJsonLd(routeKey), [routeKey]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col" lang={lang}>
       <SEO
         title={`${pageTitle} | Matsya`}
-        description="Privacy Policy, Terms of Service, DPDP Act 2023 rights, and safety disclaimers for Matsya, Sagar Mitra, and ORCA."
+        description={seoMeta.description}
+        keywords={seoMeta.keywords}
+        canonical={seoMeta.canonical}
+        jsonLd={jsonLd}
       />
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
         <div className="orca-container flex flex-wrap items-center justify-between gap-3 py-3">

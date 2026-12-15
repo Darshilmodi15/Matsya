@@ -228,6 +228,7 @@ export default function ServicesPage() {
       <SEO
         title="Maritime Emergency SOS & Coastal Services | Matsya"
         description="24x7 Marine distress SOS beacon logging, high-accuracy GPS location sharing, Coast Guard MRCC helpline directory, and state fisheries welfare services."
+        noindex
       />
       <h1 className="text-xl font-semibold text-foreground">{t("svc.title")}</h1>
 

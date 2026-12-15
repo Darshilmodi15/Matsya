@@ -47,6 +47,32 @@ export const BRAND_TOKENS = {
   darkRingFill: "#1C4A50",
 } as const;
 
+function normalizeCanonicalOrigin(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_PUBLIC_BASE_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname === "www.matsya.app" || parsed.hostname === "matsya.app") {
+      return DEFAULT_PUBLIC_BASE_URL;
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+export function getCanonicalBaseUrl(): string {
+  const configured = (
+    import.meta.env.VITE_PUBLIC_SITE_URL ||
+    import.meta.env.VITE_PUBLIC_BASE_URL ||
+    ""
+  ).trim();
+  if (configured) {
+    return normalizeCanonicalOrigin(configured);
+  }
+  return DEFAULT_PUBLIC_BASE_URL;
+}
+
 export function getPublicBaseUrl(): string {
   const configured = (
     import.meta.env.VITE_PUBLIC_SITE_URL ||
@@ -54,10 +80,10 @@ export function getPublicBaseUrl(): string {
     ""
   ).trim();
   if (configured) {
-    return configured.replace(/\/+$/, "");
+    return normalizeCanonicalOrigin(configured);
   }
   if (typeof window !== "undefined" && window.location?.origin) {
-    return window.location.origin.replace(/\/+$/, "");
+    return normalizeCanonicalOrigin(window.location.origin);
   }
   return DEFAULT_PUBLIC_BASE_URL;
 }

@@ -54,6 +54,7 @@ export default function MapPage() {
       <SEO
         title={`Marine Map | ${APP_NAME}`}
         description="Explore source-backed marine conditions, available PFZ advisories and EEZ reference geometry."
+        noindex
       />
       <div className="orca-workspace map-workspace-shell space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

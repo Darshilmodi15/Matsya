@@ -14,6 +14,7 @@ import { MatsyaLoader } from "./components/orca/MatsyaLoader";
 import { LocationGate } from "./components/orca/LocationGate";
 import { ServiceState } from "./components/orca/ServiceState";
 import { RouteScrollReset } from "./components/orca/RouteScrollReset";
+import { SEO } from "./components/SEO";
 import { lazyWithRecovery } from "./lib/chunk-recovery";
 
 const LandingPage = lazyWithRecovery(() => import("./pages/LandingPage"));
@@ -41,18 +42,18 @@ function RouteFallback() {
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const { user, ready, sessionExpired, sessionError, retrySession } = useSession();
-  if (sessionExpired) return <ServiceState kind="expired" />;
-  if (sessionError) return <ServiceState retry={retrySession} />;
-  if (!ready) return <RouteFallback />;
+  if (sessionExpired) return <><SEO title="Session Expired | Matsya" noindex /><ServiceState kind="expired" /></>;
+  if (sessionError) return <><SEO title="Sign In | Matsya" noindex /><ServiceState retry={retrySession} /></>;
+  if (!ready) return <><SEO title="Matsya" noindex /><RouteFallback /></>;
   return user ? children : <Navigate to="/login" state={{ from: pathname }} replace />;
 }
 
 function RoleRoute({ roles, children }: { roles: Array<"user" | "government" | "admin">; children: React.ReactNode }) {
   const { pathname } = useLocation();
   const { user, ready, sessionExpired, sessionError, retrySession } = useSession();
-  if (sessionExpired) return <ServiceState kind="expired" />;
-  if (sessionError) return <ServiceState retry={retrySession} />;
-  if (!ready) return <RouteFallback />;
+  if (sessionExpired) return <><SEO title="Session Expired | Matsya" noindex /><ServiceState kind="expired" /></>;
+  if (sessionError) return <><SEO title="Sign In | Matsya" noindex /><ServiceState retry={retrySession} /></>;
+  if (!ready) return <><SEO title="Matsya" noindex /><RouteFallback /></>;
   if (!user) return <Navigate to="/login" state={{ from: pathname }} replace />;
   if (roles.includes(user.role)) return children;
   const fallback = user.role === "admin" ? "/admin" : user.role === "government" ? "/officer" : "/dashboard";
@@ -61,9 +62,9 @@ function RoleRoute({ roles, children }: { roles: Array<"user" | "government" | "
 
 function OperationsRedirect() {
   const { user, ready, sessionExpired, sessionError, retrySession } = useSession();
-  if (sessionExpired) return <ServiceState kind="expired" />;
-  if (sessionError) return <ServiceState retry={retrySession} />;
-  if (!ready) return <RouteFallback />;
+  if (sessionExpired) return <><SEO title="Session Expired | Matsya" noindex /><ServiceState kind="expired" /></>;
+  if (sessionError) return <><SEO title="Sign In | Matsya" noindex /><ServiceState retry={retrySession} /></>;
+  if (!ready) return <><SEO title="Matsya" noindex /><RouteFallback /></>;
   if (!user) return <Navigate to="/login" state={{ from: "/operations" }} replace />;
   if (user.role === "admin") return <Navigate to="/admin" replace />;
   if (user.role === "government") return <Navigate to="/officer" replace />;
@@ -72,9 +73,9 @@ function OperationsRedirect() {
 
 function DashboardRoute() {
   const { user, ready, sessionExpired, sessionError, retrySession } = useSession();
-  if (sessionExpired) return <ServiceState kind="expired" />;
-  if (sessionError) return <ServiceState retry={retrySession} />;
-  if (!ready) return <RouteFallback />;
+  if (sessionExpired) return <><SEO title="Session Expired | Matsya" noindex /><ServiceState kind="expired" /></>;
+  if (sessionError) return <><SEO title="Sign In | Matsya" noindex /><ServiceState retry={retrySession} /></>;
+  if (!ready) return <><SEO title="Matsya" noindex /><RouteFallback /></>;
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === "admin") return <Navigate to="/admin" replace />;
   if (user.role === "government") return <Navigate to="/officer" replace />;

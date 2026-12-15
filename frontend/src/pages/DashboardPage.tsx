@@ -36,6 +36,7 @@ export default function DashboardPage() {
         <SEO
           title="Command Dashboard | Matsya"
           description="Real-time ocean telemetry, wave heights, wind speed, potential fishing zones, and maritime safety alerts."
+          noindex
         />
         <div className="space-y-4">
           <h1 className="text-xl font-semibold">{t("nav.dashboard")}</h1>
@@ -62,6 +63,7 @@ export default function DashboardPage() {
       <SEO
         title="Live Marine Command Dashboard | Matsya"
         description="Real-time ocean telemetry, wave heights, wind speed, potential fishing zones, and maritime safety alerts."
+        noindex
       />
       <div className="space-y-5">
         <h1 className="text-xl font-semibold text-foreground">{t("nav.dashboard")}</h1>

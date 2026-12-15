@@ -168,6 +168,7 @@ export default function LocationPage() {
       <SEO
         title="Select Coastal Harbour & Port Base | Matsya"
         description="Choose your departure harbour, fishing radius, and coastal coordinates across India's exclusive economic zone."
+        noindex
       />
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
         <div className="flex items-center justify-between">

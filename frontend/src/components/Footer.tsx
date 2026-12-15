@@ -19,7 +19,7 @@ export const Footer: React.FC<FooterProps> = () => {
   return (
     <footer className="w-full px-4 py-3 bg-card/90 backdrop-blur-sm border-t border-border text-[11px] text-muted-foreground flex flex-col sm:flex-row items-center justify-between gap-2 select-none">
       <div className="flex flex-wrap items-center justify-center gap-2 text-center">
-        <span className="font-semibold text-foreground">{appName}</span>
+        <Link to="/" className="font-semibold text-foreground hover:underline">{appName}</Link>
         <span className="font-mono text-[10px] text-muted-foreground">{POWERED_BY}</span>
         <span>·</span>
         <span>{t("footer.rights")}</span>
