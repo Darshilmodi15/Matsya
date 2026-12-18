@@ -100,6 +100,14 @@ def get_optional_current_user(authorization: Optional[str] = Header(None)) -> Op
     return get_current_user_from_header(authorization)
 
 
+def require_user_in_production(authorization: Optional[str] = Header(None)) -> Optional[UserProfile]:
+    """Require Bearer authentication in production while allowing unauthenticated local dev/tests."""
+    env = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT", "development")).strip().lower()
+    if env in {"production", "prod"}:
+        return get_current_user_from_header(authorization)
+    return get_optional_current_user(authorization)
+
+
 def require_roles(*allowed_roles: UserRole):
     """FastAPI dependency enforcing server-side RBAC from the verified JWT user."""
     def dependency(user: UserProfile = Depends(get_current_user_from_header)) -> UserProfile:
@@ -955,6 +963,7 @@ def export_user_data(
 
 @user_router.delete("/account")
 def delete_user_account(
+    response: Response,
     background_tasks: BackgroundTasks,
     user: UserProfile = Depends(get_current_user_from_header),
 ):
@@ -973,7 +982,13 @@ def delete_user_account(
         db.query(DeviceSession).filter(
             DeviceSession.user_id == user.id,
             DeviceSession.revoked_at.is_(None),
-        ).update({DeviceSession.revoked_at: now_utc}, synchronize_session=False)
+        ).update(
+            {
+                DeviceSession.revoked_at: now_utc,
+                DeviceSession.refresh_token_hash: None,
+            },
+            synchronize_session=False,
+        )
         if db_user.email:
             enqueue_account_deleted_email(
                 db,
@@ -986,6 +1001,7 @@ def delete_user_account(
                 commit=False,
             )
     auth_service._users.pop(user.id, None)
+    _clear_refresh_cookie(response)
     return {"deleted": True, "deactivated_at": now_utc.isoformat()}
 
 
@@ -1032,21 +1048,62 @@ def list_sessions(user: UserProfile = Depends(get_current_user_from_header), aut
         return active
 
 
-def revoke_sessions(user_id: str, session_id: Optional[str] = None):
+def revoke_sessions(
+    user_id: str,
+    session_id: Optional[str] = None,
+    *,
+    client_ip: Optional[str] = None,
+):
     from datetime import datetime, timezone
-    from app.db.models import DeviceSession
+    import json
+    from app.db.models import AuditLog, DeviceSession
     from app.db.session import get_db_context
+    from app.services.auth.ip_retention import truncate_ip_address
+
+    now_utc = datetime.now(timezone.utc)
     with get_db_context() as db:
         query = db.query(DeviceSession).filter(DeviceSession.user_id == user_id)
         if session_id is not None:
-            query = query.filter(DeviceSession.id == session_id)
-        if not query.update(
+            query = query.filter(
+                DeviceSession.id == session_id,
+                DeviceSession.revoked_at.is_(None),
+            )
+        updated = query.update(
             {
-                DeviceSession.revoked_at: datetime.now(timezone.utc),
+                DeviceSession.revoked_at: now_utc,
                 DeviceSession.refresh_token_hash: None,
             },
             synchronize_session=False,
-        ):
+        )
+        if not updated:
+            if session_id is not None:
+                foreign = (
+                    db.query(DeviceSession.user_id)
+                    .filter(
+                        DeviceSession.id == session_id,
+                        DeviceSession.user_id != user_id,
+                    )
+                    .first()
+                )
+                if foreign is not None:
+                    truncated_ip = truncate_ip_address(client_ip)
+                    db.add(
+                        AuditLog(
+                            user_id=user_id,
+                            action="CROSS_ACCOUNT_SESSION_REVOKE_ATTEMPT",
+                            resource_type="device_session",
+                            resource_id=session_id[:100],
+                            details_json=json.dumps({"target_owned_by_other_user": True}),
+                            ip_address=truncated_ip[:50] if truncated_ip else None,
+                            created_at=now_utc,
+                        )
+                    )
+                    db.commit()
+                    logger.warning(
+                        "Cross-account session revocation attempt blocked (actor=%s, session=%s)",
+                        user_id,
+                        session_id[:16],
+                    )
             raise HTTPException(status_code=404, detail="Session not found.")
     return {"revoked": True}
 
@@ -1070,6 +1127,7 @@ def logout_everywhere(
     user: UserProfile = Depends(get_current_user_from_header),
 ):
     """Revoke every active session for the authenticated user and clear the refresh cookie (K5)."""
+    rate_limiter.check("auth_session_revoke", user.id, limit=30, window_seconds=60)
     _clear_refresh_cookie(response)
     return revoke_sessions(user.id)
 
@@ -1079,10 +1137,16 @@ def revoke_all_sessions(
     response: Response,
     user: UserProfile = Depends(get_current_user_from_header),
 ):
+    rate_limiter.check("auth_session_revoke", user.id, limit=30, window_seconds=60)
     _clear_refresh_cookie(response)
     return revoke_sessions(user.id)
 
 
 @router.delete("/sessions/{session_id}")
-def revoke_session(session_id: str, user: UserProfile = Depends(get_current_user_from_header)):
-    return revoke_sessions(user.id, session_id)
+def revoke_session(
+    session_id: str,
+    req: Request,
+    user: UserProfile = Depends(get_current_user_from_header),
+):
+    rate_limiter.check("auth_session_revoke", user.id, limit=30, window_seconds=60)
+    return revoke_sessions(user.id, session_id, client_ip=get_client_ip(req))

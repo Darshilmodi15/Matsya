@@ -73,7 +73,7 @@ from app.routers.notifications import router as notifications_router
 from app.routers.pfz import router as pfz_router
 from app.routers.voice import router as voice_router
 from app.routers.chat import router as chat_router
-from app.routers.auth import get_current_user_from_header, require_roles
+from app.routers.auth import get_current_user_from_header, require_roles, require_user_in_production
 from app.db.session import get_db
 from app.db.models import Conversation, ChatRequestRecord
 from app.models.user_models import UserProfile, UserRole, VALID_VESSEL_CLASSES
@@ -174,12 +174,63 @@ async def lifespan(app: FastAPI):
             pass
 
 
+def is_api_docs_enabled() -> bool:
+    """Disable unauthenticated OpenAPI/Swagger/ReDoc in production and Render by default."""
+    explicit = os.getenv("ENABLE_API_DOCS", "").strip().lower()
+    if explicit in {"1", "true", "yes"}:
+        return True
+    if explicit in {"0", "false", "no"}:
+        return False
+    env = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT", "development")).strip().lower()
+    is_render = os.getenv("RENDER", "").strip().lower() in {"1", "true", "yes"}
+    return env not in {"production", "prod"} and not is_render
+
+
+_docs_enabled_at_boot = is_api_docs_enabled()
+
 app = FastAPI(
     title=f"{APP_NAME} API",
     description=f"{TAGLINE}. Coastal safety and marine decision-support API for India's coastal communities.",
     version="1.4.1",
     lifespan=lifespan,
+    openapi_url="/openapi.json" if _docs_enabled_at_boot else None,
+    docs_url="/docs" if _docs_enabled_at_boot else None,
+    redoc_url="/redoc" if _docs_enabled_at_boot else None,
 )
+
+
+_API_DOCS_PATHS = frozenset({"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
+
+
+@app.middleware("http")
+async def security_headers_and_docs_guard(request: Request, call_next):
+    """Apply hardened HTTP security headers and enforce production API-docs gating."""
+    path = request.url.path
+    if path in _API_DOCS_PATHS and not is_api_docs_enabled():
+        response = JSONResponse(status_code=404, content={"detail": "Not Found"})
+    else:
+        response = await call_next(request)
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
+    )
+    if path not in {"/docs", "/redoc"}:
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        )
+    env_now = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT", "development")).strip().lower()
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    if proto == "https" or env_now in {"production", "prod"}:
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=63072000; includeSubDomains",
+        )
+    return response
 
 @app.exception_handler(ProviderUnavailable)
 async def unavailable_provider_handler(request, exc):
@@ -251,8 +302,16 @@ app.add_middleware(
     allow_origins=list(frontend_origins),
     allow_origin_regex=_cors_origin_regex,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "Accept",
+        "Accept-Language",
+        "X-Requested-With",
+        "X-Cron-Secret",
+        "X-Monitor-Secret",
+    ],
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -687,7 +746,11 @@ def get_supported_languages():
 
 
 @app.post("/api/detect-language")
-def detect_language_endpoint(request: DetectLanguageRequest, req: Request):
+def detect_language_endpoint(
+    request: DetectLanguageRequest,
+    req: Request,
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
+):
     """Detects the Indian regional language and script of input text via Sarvam LID with deterministic fallback."""
     rate_limiter.check("detect_language", f"ip:{get_client_ip(req)}", limit=60, window_seconds=60)
     lid_res = bhashini_service.identify_language(request.text)
@@ -703,7 +766,11 @@ def detect_language_endpoint(request: DetectLanguageRequest, req: Request):
 
 
 @app.post("/api/translate")
-def translate_endpoint(request: TranslateRequest, req: Request):
+def translate_endpoint(
+    request: TranslateRequest,
+    req: Request,
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
+):
     """Translates text between Indian languages and English using Bhashini NMT."""
     rate_limiter.check("translate", f"ip:{get_client_ip(req)}", limit=60, window_seconds=60)
     translated = bhashini_service.translate(
@@ -846,7 +913,11 @@ def simulate_endpoint(request: SimulateRequest):
 
 
 @app.post("/api/demo/dahanu")
-def run_dahanu_killer_demo(req: Request, language: str = "en"):
+def run_dahanu_killer_demo(
+    req: Request,
+    language: str = "en",
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
+):
     """
     SIH Guided Demo Endpoint:
     'Fisherman near Dahanu wants to find the nearest PFZ, determine whether tomorrow morning
@@ -1349,7 +1420,11 @@ def _process_orca_query(
 
 
 @app.post("/query", response_model=QueryResponse)
-def handle_query(request: QueryRequest, req: Request) -> QueryResponse:
+def handle_query(
+    request: QueryRequest,
+    req: Request,
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
+) -> QueryResponse:
     """Multilingual query endpoint for Matsya (powered by ORCA)."""
     rate_limiter.check("query", f"ip:{get_client_ip(req)}", limit=30, window_seconds=60)
     result = _process_orca_query(

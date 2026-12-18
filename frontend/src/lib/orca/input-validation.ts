@@ -174,3 +174,192 @@ export function isSafeExternalUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   return /^https?:\/\/[^\s"'<>]+$/i.test(url.trim());
 }
+
+export const PASSWORD_MIN_LENGTH = 8;
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  "12345678",
+  "123456789",
+  "1234567890",
+  "0123456789",
+  "9876543210",
+  "987654321",
+  "87654321",
+  "00000000",
+  "11111111",
+  "12341234",
+  "12344321",
+  "12345678a",
+  "1q2w3e4r",
+  "1q2w3e4r5t",
+  "1qaz2wsx",
+  "zaq12wsx",
+  "password",
+  "password1",
+  "password12",
+  "password123",
+  "password1234",
+  "password!",
+  "password@123",
+  "p@ssword",
+  "p@ssw0rd",
+  "passw0rd",
+  "pass1234",
+  "qwerty123",
+  "qwerty1234",
+  "qwertyuiop",
+  "asdfghjkl",
+  "zxcvbnm1",
+  "abcdefgh",
+  "abcd1234",
+  "abc12345",
+  "admin123",
+  "admin1234",
+  "admin@123",
+  "administrator",
+  "welcome1",
+  "welcome123",
+  "letmein1",
+  "letmein123",
+  "iloveyou",
+  "changeme",
+  "changeme123",
+  "test1234",
+  "testing123",
+  "default123",
+  "trustno1",
+  "football",
+  "baseball",
+  "sunshine",
+  "princess",
+  "monkey123",
+  "dragon123",
+  "india123",
+  "india@123",
+  "india1234",
+  "matsya123",
+  "matsya@123",
+  "matsya1234",
+  "fisher123",
+  "fisherman",
+  "fisherman123",
+  "ocean123",
+  "coastal123",
+]);
+
+const KEYBOARD_ROWS = [
+  "01234567890",
+  "abcdefghijklmnopqrstuvwxyz",
+  "qwertyuiop",
+  "asdfghjkl",
+  "zxcvbnm",
+];
+
+function isTrivialSequenceOrRepeat(lower: string): boolean {
+  if (!lower) return true;
+  if (new Set(lower).size <= 2) return true;
+  for (const row of KEYBOARD_ROWS) {
+    const rev = row.split("").reverse().join("");
+    if (row.includes(lower) || rev.includes(lower)) return true;
+  }
+  for (const period of [2, 3]) {
+    if (lower.length >= period * 3) {
+      const unit = lower.slice(0, period);
+      const repeated = unit.repeat(Math.ceil(lower.length / period)).slice(0, lower.length);
+      if (repeated === lower) return true;
+    }
+  }
+  return false;
+}
+
+export interface PasswordStrengthSummary {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: "Weak" | "Fair" | "Good" | "Strong";
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasDigit: boolean;
+  classes: number;
+  error: string | null;
+}
+
+export function validatePasswordStrength(
+  raw: string,
+  context?: { email?: string; name?: string },
+): string | null {
+  if (hasControlChars(raw)) {
+    return "Password contains invalid control characters.";
+  }
+  if (!raw.trim()) {
+    return "Password is required.";
+  }
+  if (raw.length < PASSWORD_MIN_LENGTH) {
+    return `Password must be at least ${PASSWORD_MIN_LENGTH} characters long.`;
+  }
+  if (new TextEncoder().encode(raw).length > 72) {
+    return "Password must be at most 72 bytes.";
+  }
+  const lower = raw.toLowerCase();
+  if (COMMON_WEAK_PASSWORDS.has(lower) || isTrivialSequenceOrRepeat(lower)) {
+    return "This password is too common or easy to guess. Choose a stronger, unique password.";
+  }
+  const hasLower = /[a-z]/.test(raw);
+  const hasUpper = /[A-Z]/.test(raw);
+  const hasDigit = /\d/.test(raw);
+  const hasSymbol = /[^A-Za-z0-9\s]/.test(raw);
+  const classes = Number(hasLower) + Number(hasUpper) + Number(hasDigit) + Number(hasSymbol);
+  if (!(hasLower || hasUpper) || !hasDigit || classes < 3) {
+    return "Use at least 8 characters with 3 of: uppercase, lowercase, number, and symbol (including a letter and a number).";
+  }
+  if (context?.email && context.email.includes("@")) {
+    const localPart = context.email.split("@")[0].trim().toLowerCase();
+    if (localPart.length >= 4 && lower.includes(localPart)) {
+      return "Password cannot contain your email address.";
+    }
+  }
+  if (context?.name) {
+    const nameToken = context.name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (nameToken.length >= 5 && lower.includes(nameToken)) {
+      return "Password cannot contain your account name.";
+    }
+  }
+  return null;
+}
+
+export function evaluatePasswordStrength(
+  raw: string,
+  context?: { email?: string; name?: string },
+): PasswordStrengthSummary {
+  const hasMinLength = raw.length >= PASSWORD_MIN_LENGTH;
+  const hasLower = /[a-z]/.test(raw);
+  const hasUpper = /[A-Z]/.test(raw);
+  const hasDigit = /\d/.test(raw);
+  const hasSymbol = /[^A-Za-z0-9\s]/.test(raw);
+  const classes = Number(hasLower) + Number(hasUpper) + Number(hasDigit) + Number(hasSymbol);
+  const error = validatePasswordStrength(raw, context);
+
+  if (!raw) {
+    return { score: 0, label: "Weak", hasMinLength, hasLetter: false, hasDigit, classes, error };
+  }
+  if (error) {
+    const partialScore: 1 | 2 = hasMinLength && classes >= 2 ? 2 : 1;
+    return {
+      score: partialScore,
+      label: partialScore === 2 ? "Fair" : "Weak",
+      hasMinLength,
+      hasLetter: hasLower || hasUpper,
+      hasDigit,
+      classes,
+      error,
+    };
+  }
+  const strong = raw.length >= 12 && classes >= 3;
+  return {
+    score: strong ? 4 : 3,
+    label: strong ? "Strong" : "Good",
+    hasMinLength,
+    hasLetter: hasLower || hasUpper,
+    hasDigit,
+    classes,
+    error: null,
+  };
+}

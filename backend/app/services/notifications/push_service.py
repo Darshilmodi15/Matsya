@@ -62,12 +62,16 @@ def save_push_subscription(
             PushSubscriptionRecord.endpoint == clean_endpoint
         ).first()
         if existing:
-            existing.user_id = user_id
-            existing.p256dh = p256dh.strip()
-            existing.auth = auth.strip()
-            existing.user_agent = user_agent[:512] if user_agent else None
+            if existing.user_id == user_id:
+                existing.p256dh = p256dh.strip()
+                existing.auth = auth.strip()
+                existing.user_agent = user_agent[:512] if user_agent else None
+                db.flush()
+                return {"id": existing.id, "endpoint": existing.endpoint, "status": "updated"}
+            # Rotate row ID when a shared browser endpoint switches authenticated account
+            # so prior account subscription IDs are never exposed across accounts.
+            db.delete(existing)
             db.flush()
-            return {"id": existing.id, "endpoint": existing.endpoint, "status": "updated"}
 
         rec = PushSubscriptionRecord(
             user_id=user_id,

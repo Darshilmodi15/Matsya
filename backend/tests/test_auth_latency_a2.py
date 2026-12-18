@@ -54,7 +54,7 @@ def test_register_and_login_each_use_single_db_transaction(monkeypatch):
                 name="Speed Test Fisher",
                 email=email,
                 mobile_number="+919876500101",
-                password="password123",
+                password="LatencyCheck!2026",
             )
         )
     reg_ms = (time.perf_counter() - t0) * 1000
@@ -80,7 +80,7 @@ def test_register_and_login_each_use_single_db_transaction(monkeypatch):
 
     db_entries = 0
     t1 = time.perf_counter()
-    profile2, token2 = svc.login(email, "password123")
+    profile2, token2 = svc.login(email, "LatencyCheck!2026")
     login_ms = (time.perf_counter() - t1) * 1000
     assert profile2.id == profile.id
     assert token2

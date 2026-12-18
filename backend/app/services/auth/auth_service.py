@@ -1344,7 +1344,13 @@ class AuthService:
             db.query(DeviceSession).filter(
                 DeviceSession.user_id == user.id,
                 DeviceSession.revoked_at.is_(None),
-            ).update({DeviceSession.revoked_at: now_utc}, synchronize_session=False)
+            ).update(
+                {
+                    DeviceSession.revoked_at: now_utc,
+                    DeviceSession.refresh_token_hash: None,
+                },
+                synchronize_session=False,
+            )
             if user.email:
                 from app.services.notifications.user_emails import enqueue_password_changed_email
 

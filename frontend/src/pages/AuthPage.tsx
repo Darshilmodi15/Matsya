@@ -41,7 +41,12 @@ import {
   PHONE_CONSENT_TEXT,
   PHONE_VALIDATION_MESSAGE,
 } from "@/lib/orca/phone";
-import { NAME_MAX_LENGTH, validateDisplayName } from "@/lib/orca/input-validation";
+import {
+  evaluatePasswordStrength,
+  NAME_MAX_LENGTH,
+  validateDisplayName,
+  validatePasswordStrength,
+} from "@/lib/orca/input-validation";
 
 interface FieldErrors {
   name?: string;
@@ -195,6 +200,14 @@ export default function AuthPage() {
 
     if (!form.password) {
       errors.password = "Password is required.";
+    } else if (mode === "register") {
+      const pwdErr = validatePasswordStrength(form.password, {
+        email: form.email,
+        name: form.name,
+      });
+      if (pwdErr) {
+        errors.password = pwdErr;
+      }
     } else if (form.password.length < 6) {
       errors.password = "Password must be at least 6 characters in length.";
     }
@@ -424,8 +437,9 @@ export default function AuthPage() {
       setLoginError("Enter the reset code sent to your email.");
       return;
     }
-    if (!form.password || form.password.length < 6) {
-      setFieldErrors({ password: "Password must be at least 6 characters in length." });
+    const resetPwdErr = validatePasswordStrength(form.password, { email: form.email });
+    if (resetPwdErr) {
+      setFieldErrors({ password: resetPwdErr });
       return;
     }
     submittingRef.current = true;
@@ -662,10 +676,31 @@ export default function AuthPage() {
                       type="password"
                       value={form.password}
                       onChange={set("password")}
-                      placeholder="At least 6 characters"
+                      placeholder="8+ chars (upper, lower, number, symbol)"
                       aria-invalid={!!fieldErrors.password}
                       className="flex h-11 w-full rounded-lg border border-input bg-background px-3.5 text-sm outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
                     />
+                    {form.password.length > 0 && (() => {
+                      const strength = evaluatePasswordStrength(form.password, { email: form.email });
+                      const barClass =
+                        strength.score >= 4
+                          ? "bg-emerald-500 w-full"
+                          : strength.score === 3
+                            ? "bg-teal-500 w-3/4"
+                            : strength.score === 2
+                              ? "bg-amber-500 w-1/2"
+                              : "bg-rose-500 w-1/4";
+                      return (
+                        <div className="space-y-1 pt-0.5" aria-live="polite">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                            <div className={`h-full transition-all ${barClass}`} />
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Strength: <span className="font-semibold text-foreground">{strength.label}</span>
+                          </p>
+                        </div>
+                      );
+                    })()}
                     {fieldErrors.password && (
                       <p role="alert" className="text-xs text-rose-400">
                         {fieldErrors.password}
@@ -949,6 +984,38 @@ export default function AuthPage() {
                   )}
                 </button>
               </div>
+              {mode === "register" && (
+                <div className="space-y-1 pt-0.5">
+                  {form.password.length > 0 && (() => {
+                    const strength = evaluatePasswordStrength(form.password, {
+                      email: form.email,
+                      name: form.name,
+                    });
+                    const barClass =
+                      strength.score >= 4
+                        ? "bg-emerald-500 w-full"
+                        : strength.score === 3
+                          ? "bg-teal-500 w-3/4"
+                          : strength.score === 2
+                            ? "bg-amber-500 w-1/2"
+                            : "bg-rose-500 w-1/4";
+                    return (
+                      <div className="space-y-1" aria-live="polite">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div className={`h-full transition-all ${barClass}`} />
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Password strength:{" "}
+                          <span className="font-semibold text-foreground">{strength.label}</span>
+                        </p>
+                      </div>
+                    );
+                  })()}
+                  <p className="text-[11px] text-muted-foreground">
+                    At least 8 characters with 3 of: uppercase, lowercase, number, and symbol.
+                  </p>
+                </div>
+              )}
             </div>
 
             {mode === "register" && (

@@ -9,12 +9,13 @@ import base64
 import logging
 import os
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.routers.auth import get_optional_current_user
+from app.models.user_models import UserProfile
+from app.routers.auth import get_optional_current_user, require_user_in_production
 from app.services.rate_limit import get_client_ip, rate_limiter
 from app.services.language import (
     BULBUL_V3_SPEAKERS,
@@ -120,6 +121,7 @@ async def transcribe_audio_file(
     language: Optional[str] = Form("auto"),
     duration: Optional[float] = Form(None),
     authorization: Optional[str] = Header(None),
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
 ):
     """
     Transcribes uploaded audio file using Sarvam Saaras Speech-to-Text.
@@ -230,6 +232,7 @@ def transcribe_base64_audio(
     payload: TranscribeBase64Request,
     request: Request,
     authorization: Optional[str] = Header(None),
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
 ):
     """
     Transcribes base64-encoded audio payload via Sarvam Saaras Speech-to-Text.
@@ -322,6 +325,7 @@ def synthesize_speech(
     payload: SpeakRequest,
     request: Request,
     authorization: Optional[str] = Header(None),
+    _user: Optional[UserProfile] = Depends(require_user_in_production),
 ):
     """
     Synthesizes regional Indic speech audio using neural TTS (Bhashini / Sarvam).

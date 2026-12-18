@@ -34,7 +34,13 @@ class UserProfile(BaseModel):
     last_login: Optional[str] = Field(default=None, description="Last login timestamp")
 
 
-from app.core.input_validation import NAME_MAX_LENGTH, NAME_MIN_LENGTH, validate_display_name
+from app.core.input_validation import (
+    NAME_MAX_LENGTH,
+    NAME_MIN_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    validate_display_name,
+    validate_password_strength,
+)
 from app.core.phone import normalize_phone_number
 
 
@@ -47,7 +53,7 @@ class RegisterRequest(BaseModel):
         max_length=24,
         description="Mobile number (+91 with 10 digits or international E.164 format)",
     )
-    password: str = Field(..., min_length=6, max_length=72, description="Account password")
+    password: str = Field(..., min_length=PASSWORD_MIN_LENGTH, max_length=72, description="Account password")
     preferred_language: str = Field(default="en", max_length=10, description="Default language code")
     turnstile_token: Optional[str] = Field(default=None, max_length=4096, description="Optional Cloudflare Turnstile token")
 
@@ -75,10 +81,13 @@ class RegisterRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def _check_password_bytes(cls, v: str) -> str:
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes.")
-        return v
+    def _check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+    @model_validator(mode="after")
+    def _check_password_against_identity(self) -> "RegisterRequest":
+        validate_password_strength(self.password, email=self.email, name=self.name)
+        return self
 
 
 class RegisterResponse(BaseModel):
@@ -176,14 +185,12 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(..., min_length=6, max_length=255)
-    new_password: str = Field(..., min_length=6, max_length=72)
+    new_password: str = Field(..., min_length=PASSWORD_MIN_LENGTH, max_length=72)
 
     @field_validator("new_password")
     @classmethod
-    def _check_reset_password_bytes(cls, v: str) -> str:
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes.")
-        return v
+    def _check_reset_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
 
 
 class LocationValidationRequest(BaseModel):

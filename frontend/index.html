@@ -2,20 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      (() => {
-        let theme = "system", size = 100;
-        try {
-          theme = localStorage.getItem("orca_theme") || "system";
-          const stored = Number(localStorage.getItem("orca_text_size"));
-          if ([90,100,112.5,125,150].includes(stored)) size = stored;
-        } catch {}
-        const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
-        document.documentElement.style.colorScheme = dark ? "dark" : "light";
-        document.documentElement.style.fontSize = size + "%";
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
     <style>html,body{margin:0;background:#F2FAF8;color:#12232B}html.dark,html.dark body{background:#0A181E;color:#DDF7F2}</style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
     <title>Matsya — Coastal Safety &amp; Marine Decision Support</title>

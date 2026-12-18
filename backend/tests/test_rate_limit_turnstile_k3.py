@@ -66,7 +66,7 @@ def test_k3_progressive_backoff_and_no_hard_account_lockout_for_real_user():
     rate_limiter.clear()
     client = TestClient(app)
     email = f"victim-k3-{uuid.uuid4().hex[:8]}@example.com"
-    real_pw = "RealFishermanPass!2026"
+    real_pw = "VeravalBoat!2026"
     register_and_verify(client, email=email, password=real_pw, name="Real Fisher")
 
     attacker_headers = {"CF-Connecting-IP": "103.31.107.63"}

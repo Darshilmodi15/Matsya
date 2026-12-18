@@ -19,7 +19,7 @@ def test_k7_admin_suspend_force_logout_activity_and_audit_log():
 
     admin_body, admin_token = register_and_verify(client, name="Platform Admin", role=UserRole.SUPER_ADMIN)
     officer_body, officer_token = register_and_verify(client, name="Coastal Officer", role=UserRole.GOVERNMENT)
-    user_pwd = "TargetFisherPass!2026"
+    user_pwd = "CoastalGuard!2026"
     target_email = f"k7-target-{uuid.uuid4().hex[:8]}@example.com"
     target_body, target_token = register_and_verify(
         client, name="Target Fisher", email=target_email, password=user_pwd, role=UserRole.USER

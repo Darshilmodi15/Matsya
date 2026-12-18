@@ -282,3 +282,165 @@ def validate_feedback_contact(raw: Optional[str]) -> Optional[str]:
     raise ValueError(
         "Contact must be a valid email address or phone number (no URLs, domains, or markup)."
     )
+
+
+# =========================================================================
+# Password Strength Validation (NIST SP 800-63B + OWASP ASVS aligned)
+# =========================================================================
+
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_BYTES = 72
+
+COMMON_WEAK_PASSWORDS = frozenset(
+    {
+        "12345678",
+        "123456789",
+        "1234567890",
+        "0123456789",
+        "9876543210",
+        "987654321",
+        "87654321",
+        "00000000",
+        "11111111",
+        "12341234",
+        "12344321",
+        "12345678a",
+        "1q2w3e4r",
+        "1q2w3e4r5t",
+        "1qaz2wsx",
+        "zaq12wsx",
+        "password",
+        "password1",
+        "password12",
+        "password123",
+        "password1234",
+        "password!",
+        "password@123",
+        "p@ssword",
+        "p@ssw0rd",
+        "passw0rd",
+        "pass1234",
+        "qwerty123",
+        "qwerty1234",
+        "qwertyuiop",
+        "asdfghjkl",
+        "zxcvbnm1",
+        "abcdefgh",
+        "abcd1234",
+        "abc12345",
+        "admin123",
+        "admin1234",
+        "admin@123",
+        "administrator",
+        "welcome1",
+        "welcome123",
+        "letmein1",
+        "letmein123",
+        "iloveyou",
+        "changeme",
+        "changeme123",
+        "test1234",
+        "testing123",
+        "default123",
+        "trustno1",
+        "football",
+        "baseball",
+        "sunshine",
+        "princess",
+        "monkey123",
+        "dragon123",
+        "india123",
+        "india@123",
+        "india1234",
+        "matsya123",
+        "matsya@123",
+        "matsya1234",
+        "fisher123",
+        "fisherman",
+        "fisherman123",
+        "ocean123",
+        "coastal123",
+    }
+)
+
+_KEYBOARD_ROWS = (
+    "01234567890",
+    "abcdefghijklmnopqrstuvwxyz",
+    "qwertyuiop",
+    "asdfghjkl",
+    "zxcvbnm",
+)
+
+
+def _is_trivial_sequence_or_repeat(lower: str) -> bool:
+    """Detect passwords made solely of repeated characters or trivial keyboard/numeric walks."""
+    if not lower:
+        return True
+    if len(set(lower)) <= 2:
+        return True
+    for row in _KEYBOARD_ROWS:
+        if lower in row or lower in row[::-1]:
+            return True
+    # Also catch simple 2- or 3-char repeating patterns like "12121212" or "abcabcabc"
+    for period in (2, 3):
+        if len(lower) >= period * 3 and (lower[:period] * (len(lower) // period + 1))[: len(lower)] == lower:
+            return True
+    return False
+
+
+def validate_password_strength(
+    raw: str,
+    *,
+    email: Optional[str] = None,
+    name: Optional[str] = None,
+) -> str:
+    """Enforce strong password rules on account registration and password reset.
+
+    Rules:
+    - 8 to 72 UTF-8 bytes (bcrypt ceiling).
+    - No leading/trailing control characters or whitespace-only strings.
+    - Not in the common/breached weak-password blocklist.
+    - Not a trivial repeated pattern or sequential/keyboard run (e.g. ``1234567890``).
+    - Must include at least 1 letter, 1 digit, and at least 3 of 4 character classes
+      (uppercase, lowercase, digit, symbol).
+    - Must not contain the account's email local-part (when length >= 4).
+    """
+    if not isinstance(raw, str):
+        raise ValueError("Password must be text.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError("Password contains invalid control characters.")
+    if not raw.strip():
+        raise ValueError("Password cannot be blank.")
+    if len(raw) < PASSWORD_MIN_LENGTH:
+        raise ValueError(f"Password must be at least {PASSWORD_MIN_LENGTH} characters long.")
+    if len(raw.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        raise ValueError(f"Password must be at most {PASSWORD_MAX_BYTES} bytes.")
+
+    lower = raw.lower()
+    if lower in COMMON_WEAK_PASSWORDS or _is_trivial_sequence_or_repeat(lower):
+        raise ValueError(
+            "This password is too common or easy to guess. Choose a stronger, unique password."
+        )
+
+    has_lower = any("a" <= ch <= "z" for ch in raw)
+    has_upper = any("A" <= ch <= "Z" for ch in raw)
+    has_digit = any(ch.isdigit() for ch in raw)
+    has_symbol = any(not ch.isalnum() and not ch.isspace() for ch in raw)
+    classes = int(has_lower) + int(has_upper) + int(has_digit) + int(has_symbol)
+
+    if not (has_lower or has_upper) or not has_digit or classes < 3:
+        raise ValueError(
+            "Password must be at least 8 characters and include at least 3 of: uppercase letters, lowercase letters, numbers, and symbols (with at least one letter and one number)."
+        )
+
+    if email and "@" in email:
+        local_part = email.split("@", 1)[0].strip().lower()
+        if len(local_part) >= 4 and local_part in lower:
+            raise ValueError("Password cannot contain your email address.")
+
+    if name:
+        name_token = "".join(ch for ch in name.strip().lower() if ch.isalnum())
+        if len(name_token) >= 5 and name_token in lower:
+            raise ValueError("Password cannot contain your account name.")
+
+    return raw

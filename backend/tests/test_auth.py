@@ -81,7 +81,7 @@ class TestAuthEndpoints(unittest.TestCase):
             "name": "Arun Patil",
             "email": "arun.patil.coastal@orca.marine",
             "mobile_number": "9811223344",
-            "password": "mypassword123",
+            "password": "MyCoastalPass!2026",
             "preferred_language": "mr",
             "role": "USER",
         }
@@ -125,7 +125,7 @@ class TestAuthEndpoints(unittest.TestCase):
             "name": "Duplicate User",
             "email": "fisherman@matsya.app",  # already exists
             "mobile_number": "+919822334455",
-            "password": "test-duplicate-user-pass",
+            "password": "CoastalCheck!2026",
         }
         res = self.client.post("/api/auth/register", json=payload)
         self.assertEqual(res.status_code, 400)

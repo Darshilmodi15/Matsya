@@ -91,7 +91,7 @@ def register(email):
             "name": "Existing Captain",
             "email": email,
             "mobile_number": next_test_phone(),
-            "password": "test-strong-password",
+            "password": "TestStrongPass!2026",
         },
     )
     assert response.status_code == 202
